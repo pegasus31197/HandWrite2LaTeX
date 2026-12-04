@@ -1,1 +1,45 @@
 # HandWrite2LaTeX
+
+手寫數學式辨識（Handwritten Math → LaTeX）。NCUE 深度學習期末專題。規格見 [CLAUDE.md](CLAUDE.md)。
+
+## 安裝
+
+Python 3.11。torch 從 PyTorch 的 cu128 index 安裝（`requirements.txt` 第一行已設定）：
+
+```bash
+python3.11 -m venv .venv
+```
+
+```bash
+source .venv/bin/activate
+```
+
+```bash
+pip install -r requirements.txt
+```
+
+只跑測試的話，裝 `pytest` 與 `ruff` 即可；normalize、metrics、vocab 與腳本都不需要 torch，`tests/test_base.py` 在沒有 torch 時會 skip。
+
+## 開發
+
+commit 前：
+
+```bash
+ruff format . && ruff check . && pytest
+```
+
+import 一律寫 `from src.data.normalize import normalize, tokenize`；腳本用 `python -m` 從 repo 根目錄執行。
+
+## 腳本
+
+盤點原始 CROHME InkML 的標註（可一次給多個目錄，各自輸出一份報告；有 `vocab.txt` 之後可加 `--vocab vocab.txt` 列出 vocab 以外的 token）：
+
+```bash
+python -m scripts.inventory_labels path/to/crohme/train path/to/crohme/test
+```
+
+從 `data/processed/train.tsv` 產生 `vocab.txt`（已存在時要加 `--force`）：
+
+```bash
+python -m scripts.build_vocab --input data/processed/train.tsv --output vocab.txt
+```
