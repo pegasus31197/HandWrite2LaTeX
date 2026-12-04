@@ -1,0 +1,12 @@
+# Python 3.11。torch 從 PyTorch 的 cu128 index 安裝；2.11.0 是 cu128 wheel 的最後一版（2026-12 確認）。
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0+cu128
+transformers==5.26.0
+pyyaml==6.0.4
+tensorboard==2.22.0
+gradio==6.33.0
+sympy==1.14.0
+
+# 開發工具
+pytest==9.2.0
+ruff==0.17.6
