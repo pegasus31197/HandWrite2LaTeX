@@ -24,6 +24,7 @@ NCUE 深度學習期末專題，4 人。
 
 ## 資料【凍結】
 - 主資料集：CROHME 2014。train 8,836 筆 → 95% train / 5% val（seed=42）；test = CROHME 2014 test（986 筆）。
+  - 切法：train 依 id 排序後用 `random.Random(42)` 打亂，前 `round(N × 0.05)` 筆為 val（8,836 筆時 val 442、train 8,394）。
 - 輔助資料：MathWriting 官方 InkML（CC BY-NC-SA 4.0），只用於預訓練實驗；使用 normalizedLabel。依序過濾：
   1. 只保留 `tokenize(normalize(normalizedLabel))` 的 token 全部在 vocab.txt 內的樣本。
   2. 剔除與 CROHME 寫法衝突的樣本（normalizedLabel 把 `\sin` 寫成 `sin`、把省略號展開），符合任一條就剔除：
@@ -33,10 +34,17 @@ NCUE 深度學習期末專題，4 人。
   - 參考數字（以 WAP 版 CROHME 標註估計的 vocab）：train 通過第 1 步 112,203 筆，第 2 步剔除 9,854 筆，剩 102,349 筆。
   - 不使用 HF `deepcopy/MathWriting-human`：它的 `latex` 欄就是 normalizedLabel，影像是已加過擾動的 JPEG。
 - 長度：train / val 樣本的 token 數 > 199（加上 `<eos>` 超過 `max_len`）時剔除；CROHME train 實測 0 筆。test 一律不剔除（見「評估」）。
-- 渲染：InkML → 灰階 PNG，黑底白字（0 = 背景），筆畫寬 3 px，等比例縮放至高 ≤128、寬 ≤1024，四周 padding 8 px。
-- 儲存：`data/processed/{split}/{id}.png` + `data/processed/{split}.tsv`（`id\tlatex`，無 header；`latex` 欄存 `normalize` 過的字串）。`data/` 不進 git。
+- 渲染（唯一實作：`src/data/render.py`）：InkML → 灰階 PNG，黑底白字（0 = 背景），筆畫寬 3 px，等比例縮放至高 ≤128、寬 ≤1024，四周 padding 8 px。
+  - 固定高度：筆跡內容縮放到高 100 px；太寬時改以內容寬 1008 px 為上限。未增強時影像高 116。
+  - 以 4 倍超取樣後縮小做反鋸齒（邊緣是灰階）；筆畫圓頭圓角，只有一個點的筆畫畫成圓點。
+  - Demo 的 `src/data/preprocess.py` 也要縮放到同樣的內容高度。
+- 儲存：`data/processed/{split}/{id}.png` + `data/processed/{split}.tsv`（`id\tlatex`，無 header；`latex` 欄存 `normalize` 過的字串，依 id 排序）+ `data/processed/{split}_ink.jsonl.gz`（縮放到影像座標的筆跡，PNG 就是由它渲染）。`data/` 不進 git。
+  - 產生方式：`python -m scripts.prepare_crohme --train <train 資料夾> --test <test 資料夾>`。id 為 InkML 檔名；標註去掉外層 `$` 後 normalize。
+  - train / val 剔除：XML 或座標壞掉、缺標註、沒有筆跡、`normalize(strict=True)` 失敗、token 數 > 199。test 只要讀得到標註就保留（不合法的標註用 lenient normalize，沒有筆跡就存空白影像）。
 - 資料增強（A–C 共用，只用於 train）：rotation ±3°、scale 0.9–1.1、shear ±0.1、筆畫寬 2–4 px（在 ink 層做）。
+  - 線上即時渲染：`CrohmeDataset(..., augment=True)` 每次取樣都從筆跡檔重新增強再渲染；四個參數每次都在範圍內均勻取樣。scale 乘在目標高度 100 px 上，增強後仍受 128 × 1024 上限限制。
 - Dataset 回傳原始影像；各模型的 transform 自行處理尺寸（TrOCR 用自己的 processor，384×384）。
+  - `src/data/dataset.py`：`CrohmeDataset(root, split, vocab, augment=False, transform=None)`；`collate` 把影像以 0 補到 batch 最大尺寸再補到 16 的倍數，產生 `img`、`img_mask`（True = padding）、`tgt_in`（`<sos>` + tokens）、`tgt_out`（tokens + `<eos>`，以 `<pad>` 補齊）。
 - 12/6 前：用 `python -m scripts.inventory_labels <train 目錄> <test 目錄>` 盤點原始 CROHME InkML（筆數、`$` 與 `\lt` 等寫法、strict 失敗、token 清單、長度分布），有問題先修 normalize 再產生 vocab.txt。目前的規則只用 WAP 整理過的標註驗證過（train 8,835 筆，比官方少 1 筆）。
 
 ## LaTeX 正規化與 Tokenizer【凍結】

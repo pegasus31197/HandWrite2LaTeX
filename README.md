@@ -38,6 +38,12 @@ import 一律寫 `from src.data.normalize import normalize, tokenize`；腳本�
 python -m scripts.inventory_labels path/to/crohme/train path/to/crohme/test
 ```
 
+把原始 CROHME 2014 InkML 轉成 `data/processed/`（PNG、tsv、筆跡檔；約 2 分鐘）：
+
+```bash
+python -m scripts.prepare_crohme --train path/to/crohme/train --test path/to/crohme/test
+```
+
 從 `data/processed/train.tsv` 產生 `vocab.txt`（已存在時要加 `--force`）：
 
 ```bash
