@@ -72,6 +72,14 @@ class Recognizer(nn.Module):
 - main 受保護；每人開 feature branch → PR → 至少一人 review 後合併。
 - 用 ruff 做 format 與 lint。
 
+## Git 規則
+- 禁止：git push --force、git reset --hard、直接 commit 到 main、rebase 已 push 的 branch。
+- Branch 命名：{feat|fix|exp|docs}/{owner}-{簡述}，例：feat/kairos-normalize
+- Commit 用 Conventional Commits：feat: / fix: / test: / docs: / refactor:
+- 一個 PR 只做一件事，< 400 行；PR 描述含：目的、改動、如何測試、關聯 issue（Closes #N）。
+- 開 PR 前跑：ruff format、ruff check、pytest。
+- 每次執行 git 指令前，用一句話說明它做什麼。
+
 ## Demo
 - Gradio：Sketchpad 畫布 + 圖片上傳；模型下拉選單；輸出 LaTeX 文字框與 KaTeX 渲染。
 - 所有輸入都必須經過 `src/data/preprocess.py`（裁切 bounding box、轉成黑底白字、縮放），與訓練一致。
