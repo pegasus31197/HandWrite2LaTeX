@@ -32,19 +32,25 @@ import 一律寫 `from src.data.normalize import normalize, tokenize`；腳本�
 
 ## 腳本
 
+下載原始 CROHME 2014 InkML（從 Zenodo 只抓需要的約 30 MB，放到 `data/raw/crohme2014/`）：
+
+```bash
+python -m scripts.fetch_crohme
+```
+
 盤點原始 CROHME InkML 的標註（可一次給多個目錄，各自輸出一份報告；有 `vocab.txt` 之後可加 `--vocab vocab.txt` 列出 vocab 以外的 token）：
 
 ```bash
 python -m scripts.inventory_labels path/to/crohme/train path/to/crohme/test
 ```
 
-把原始 CROHME 2014 InkML 轉成 `data/processed/`（PNG、tsv、筆跡檔；約 2 分鐘）：
+把原始 CROHME 2014 InkML 轉成 `data/processed/`（PNG、tsv、筆跡檔；會套用 `scripts/crohme2014/fixes.tsv` 修正標註；約 1–2 分鐘）：
 
 ```bash
-python -m scripts.prepare_crohme --train path/to/crohme/train --test path/to/crohme/test
+python -m scripts.prepare_crohme --train data/raw/crohme2014/train --test data/raw/crohme2014/test
 ```
 
-從 `data/processed/train.tsv` 產生 `vocab.txt`（已存在時要加 `--force`）：
+從 `data/processed/train.tsv` 產生 `vocab.txt`（已凍結，repo 內已有；已存在時要加 `--force`）：
 
 ```bash
 python -m scripts.build_vocab --input data/processed/train.tsv --output vocab.txt
