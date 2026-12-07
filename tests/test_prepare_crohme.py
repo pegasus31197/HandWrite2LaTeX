@@ -99,3 +99,25 @@ def test_split_is_deterministic_and_order_independent():
     train2, val2 = split_train_val(list(reversed(samples)))
     assert [s.id for s in val] == [s.id for s in val2]
     assert len(val) == 442 and len(train) == 8394
+
+
+def test_fixes_and_redundant_braces(tmp_path, capsys):
+    train, test = tmp_path / "train", tmp_path / "test"
+    for i in range(20):
+        make_inkml(train / f"t{i:02d}.inkml", truth="${x}^{2}$")
+    make_inkml(train / "fixme.inkml", truth=r"$M\ltN$")
+    make_inkml(train / "stale.inkml", truth="$y$")
+    make_inkml(test / "e0.inkml", truth="${a}+{b}$")
+    fixes = tmp_path / "fixes.tsv"
+    fixes.write_text("# 註解\nfixme\tM\\ltN\tM < N\nstale\tz\tw\n", encoding="utf-8")
+    out = tmp_path / "out"
+    args = ["--train", str(train), "--test", str(test), "--out", str(out), "--fixes", str(fixes)]
+    assert main(args) == 0
+    err = capsys.readouterr().err
+
+    labels = dict(read_tsv(out / "train.tsv") + read_tsv(out / "val.tsv"))
+    assert labels["fixme"] == "M<N"
+    assert labels["stale"] == "y"  # 原始標註不符，不套用
+    assert labels["t00"] == "x^{2}"  # 冗餘括號已移除
+    assert dict(read_tsv(out / "test.tsv"))["e0"] == "a+b"
+    assert "修正表的原始標註不符（未套用）" in err and "套用 1 筆" in err
