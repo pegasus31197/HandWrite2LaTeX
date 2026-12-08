@@ -13,6 +13,8 @@ NCUE 深度學習期末專題，4 人。
 - 標記為【TBD】的項目，不要自行假設，先提醒待決定。
 - 不要直接 commit 到 main；在 feature branch 上工作，透過 PR 合併（至少一人 review）。
 - commit 前執行：`ruff format . && ruff check .` 與 `pytest`。
+- 專案不打包成 package：一律 `from src.data.normalize import ...`；腳本用 `python -m scripts.xxx` 執行；pytest 已設定 `pythonpath = ["."]`。
+- `src/data/normalize.py`、`src/data/vocab.py`、`src/eval/metrics.py`、`scripts/` 與它們的 test 必須是純 Python，不可 import torch（`tests/test_pure_python.py` 會檢查）。
 
 ### 凍結檔案（未經確認不可修改）
 - `src/data/normalize.py`、`tests/test_normalize.py`
@@ -22,21 +24,59 @@ NCUE 深度學習期末專題，4 人。
 
 ## 資料【凍結】
 - 主資料集：CROHME 2014。train 8,836 筆 → 95% train / 5% val（seed=42）；test = CROHME 2014 test（986 筆）。
-- 輔助資料：MathWriting 官方 InkML（CC BY-NC-SA 4.0），只用於預訓練實驗；只保留 token 全部在 vocab.txt 內的樣本；使用 normalizedLabel。
+- 輔助資料：MathWriting 官方 InkML（CC BY-NC-SA 4.0），只用於預訓練實驗；使用 normalizedLabel。依序過濾：
+  1. 只保留 `tokenize(normalize(normalizedLabel))` 的 token 全部在 vocab.txt 內的樣本。
+  2. 剔除與 CROHME 寫法衝突的樣本（normalizedLabel 把 `\sin` 寫成 `sin`、把省略號展開），符合任一條就剔除：
+     - 原始 `label` 經 normalize 後含有任一函數指令（`FUNCTION_NAMES` 的 32 個，例如 `\sin`）
+     - normalizedLabel 含有前後不接字母的函數名純字母（例如 `sin x`）
+     - normalizedLabel 含有 `...` 或 `\cdot\cdot\cdot`
+  - 參考數字（以 WAP 版 CROHME 標註估計的 vocab）：train 通過第 1 步 112,203 筆，第 2 步剔除 9,854 筆，剩 102,349 筆。
+  - 不使用 HF `deepcopy/MathWriting-human`：它的 `latex` 欄就是 normalizedLabel，影像是已加過擾動的 JPEG。
+- 長度：train / val 樣本的 token 數 > 199（加上 `<eos>` 超過 `max_len`）時剔除；CROHME train 實測 0 筆。test 一律不剔除（見「評估」）。
 - 渲染：InkML → 灰階 PNG，黑底白字（0 = 背景），筆畫寬 3 px，等比例縮放至高 ≤128、寬 ≤1024，四周 padding 8 px。
-- 儲存：`data/processed/{split}/{id}.png` + `data/processed/{split}.tsv`（`id\tlatex`）。`data/` 不進 git。
+- 儲存：`data/processed/{split}/{id}.png` + `data/processed/{split}.tsv`（`id\tlatex`，無 header；`latex` 欄存 `normalize` 過的字串）。`data/` 不進 git。
 - 資料增強（A–C 共用，只用於 train）：rotation ±3°、scale 0.9–1.1、shear ±0.1、筆畫寬 2–4 px（在 ink 層做）。
 - Dataset 回傳原始影像；各模型的 transform 自行處理尺寸（TrOCR 用自己的 processor，384×384）。
+- 12/6 前：用 `python -m scripts.inventory_labels <train 目錄> <test 目錄>` 盤點原始 CROHME InkML（筆數、`$` 與 `\lt` 等寫法、strict 失敗、token 清單、長度分布），有問題先修 normalize 再產生 vocab.txt。目前的規則只用 WAP 整理過的標註驗證過（train 8,835 筆，比官方少 1 筆）。
 
 ## LaTeX 正規化與 Tokenizer【凍結】
-- 唯一實作：`src/data/normalize.py`（附 `tests/test_normalize.py`）。
-- 規則：
-  - `^` 與 `_` 的參數一律加 `{}`：`x^2` → `x^{2}`
-  - 移除 `\left`、`\right`、`\limits`、`\displaystyle`、`\,` `\;` `\!` 與所有空白
-  - 同義指令統一：`\dfrac`/`\tfrac` → `\frac`；`\le` → `\leq`；`\ge` → `\geq`；`\ne` → `\neq`；`\to` → `\rightarrow`；`\lt` → `<`；`\gt` → `>`
-  - `\mathrm{sin}` 等函數名 → `\sin`
-- Token 以 LaTeX 指令為單位：`\frac`、`{`、`}`、`^`、`x` 各為一個 token；數字逐位切開。
-- 特殊 token：`<pad>=0`、`<sos>=1`、`<eos>=2`、`<unk>=3`。vocab.txt 於 12/7 凍結。
+- 唯一實作：`src/data/normalize.py`（附 `tests/test_normalize.py`）。API：`normalize(latex, *, strict=False) -> str`、`tokenize(latex) -> list[str]`。評估與建 vocab 一律用 `tokenize(normalize(s))`。
+- 規則（依序套用）：
+
+| 規則 | 例子 |
+|---|---|
+| 刪除 `\left` `\right` `\middle` 與 `\big` `\Big` `\bigg` `\Bigg`（含 `l`/`r`/`m` 版本）；後面緊接的 `.` 一併刪除 | `\left.\frac{a}{b}\right]` → `\frac{a}{b}]` |
+| 刪除 `\limits` `\nolimits` `\displaystyle` `\textstyle` `\scriptstyle` `\scriptscriptstyle` | `\int\limits_0^1` → `\int_{0}^{1}` |
+| 刪除間距 `\,` `\;` `\!` `\:` `\>` `\ ` `~` `\quad` `\qquad`、字型開關 `\rm` `\bf` `\it` `\sf` `\tt` `\cal` | `{\rm d}x` → `{d}x` |
+| 同義指令統一（清單見表格下方） | `\dfrac12` → `\frac{1}{2}`；`a \not= b` → `a\neq b` |
+| `^`、`_` 照 TeX 語意只吃下一個 token 或一個指令（連同參數），參數一律加 `{}` | `x^23` → `x^{2}3`；`e^\frac12` → `e^{\frac{1}{2}}` |
+| 指令的必要參數一律加 `{}`：`\frac` `\binom` `\overset` `\underset` `\stackrel`（2 個）；`\sqrt` `\mathbb` `\hat` `\widehat` `\tilde` `\widetilde` `\bar` `\overline` `\underline` `\vec` `\dot` `\ddot` `\check` `\breve` `\acute` `\grave` `\mathring` `\overrightarrow` `\overleftarrow` `\overbrace` `\underbrace` `\boxed`（1 個） | `\frac12` → `\frac{1}{2}`；`\sqrt[3]x` → `\sqrt[3]{x}` |
+| 上下標順序統一為 `_` 在前 | `x^2_i` → `x_{i}^{2}` |
+| prime：`'` 與接在 atom 後的 `\prime` 一律寫成 `^{\prime}`；連續 prime 合併；`'` 後緊接的 `^` 照 TeX 併入同一個上標 | `f''` → `f^{\prime\prime}`；`y \prime` → `y^{\prime}`；`f'^2` → `f^{\prime2}` |
+| `\mathrm` `\operatorname` `\text` `\textrm` 的內容剛好是 32 個函數名之一時 → 函數指令 | `\mathrm{sin}` → `\sin`；`\text{max}` → `\max` |
+| 其餘字型外殼一律剝掉（手寫分不出字型），只保留 `\mathbb`：`\mathrm` `\operatorname` `\text` `\textrm` `\mathit` `\mathbf` `\mathsf` `\mathtt` `\mathcal` `\mathfrak` `\mathscr` `\boldsymbol` `\bm` `\textit` `\textbf` `\textsf` `\texttt` `\mbox` | `\mathrm{d}x` → `dx`；`\mathcal{O}` → `O` |
+| 移除所有空白；只有「控制字後面接 ASCII 字母」時保留 1 個空白，避免黏成另一個指令 | `\alpha b`、`\sin x` 保留空白；`x ^ 2` → `x^{2}` |
+
+- 同義指令：
+  - `\dfrac` `\tfrac` → `\frac`
+  - `\le` `\leqslant` → `\leq`；`\ge` `\geqslant` → `\geq`；`\ne`、`\not=` → `\neq`
+  - `\to` → `\rightarrow`；`\lt` → `<`；`\gt` → `>`
+  - `\lbrace` → `\{`；`\rbrace` → `\}`；`\vert` `\lvert` `\rvert` `\mid` → `|`
+  - `\dots` → `\ldots`
+- 函數名（`FUNCTION_NAMES`，LaTeX 內建的 32 個）：`arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim liminf limsup ln log max min Pr sec sin sinh sup tan tanh`。沒有反斜線的 `sin x` 不轉換（可能是 s·i·n 相乘）。
+- 不處理、原樣保留：多餘的括號（`{x}`、`x^{{2}}`）、`\over`、矩陣與其他環境。意思不同的符號不合併：`\ldots` 與 `\cdots`、`\cdot` 與 `\times` 各自是不同的 token。
+- 不合法的輸入（括號不成對、上下標或指令缺參數、重複上下標、結尾孤立的 `\`）：
+  - 預設 `strict=False`，永不拋例外，供評估使用；不合法的部分原樣保留。若樹狀正規化的結果不穩定，整條只套用 token 層的規則（刪除、同義指令），不補 `{}`。
+  - `strict=True` 時拋 `ValueError`，供資料管線檢查標註。strict 沒有拋例外時，兩種模式的結果相同。
+  - 保證冪等：`normalize(normalize(s)) == normalize(s)`。
+- Tokenizer（`tokenize` 只負責切分，不呼叫 normalize）：
+  - 控制字（`\frac`、`\alpha`）、控制符號（`\{`、`\\`、`\,`）各為一個 token。
+  - `\begin{name}`、`\end{name}` 整串為一個 token；`&`、`\\` 各為一個 token。
+  - `\sqrt[n]{x}` 切成 `\sqrt [ n ] { x }`，`[`、`]` 與一般方括號共用 token。
+  - 其餘每個字元一個 token：數字逐位切開，非 ASCII 字元（如 `×`）不轉換。空白只當分隔。
+  - vocab 以外的 token 保留原字串，不轉成 `<unk>`；轉 id 用 `src/data/vocab.py`（OOV → `<unk>`）。
+- vocab.txt：每行 1 個 token，行號（從 0 起算）即 id，LF 換行。0–3 固定為 `<pad> <sos> <eos> <unk>`，其餘依 train 出現次數由高到低、同次數依字典序；`min_freq=1`。由 `python -m scripts.build_vocab` 從 `data/processed/train.tsv` 產生，檔案已存在時要加 `--force` 才會覆寫。12/7 凍結。
+- 特殊 token：`<pad>=0`、`<sos>=1`、`<eos>=2`、`<unk>=3`。
 - `max_len = 200`（含 `<eos>`）。
 
 ## 模型
@@ -50,27 +90,37 @@ class Recognizer(nn.Module):
     def generate(self, img, img_mask, beam_size=5, max_len=200) -> list[str]  # 回傳 LaTeX 字串
 ```
 
+- 張量慣例（A–C；細節見 `base.py` docstring）：
+  - `img`：`(B, 1, H, W)`、float32、[0, 1]，0 = 背景；batch 內以 0 補齊。
+  - `img_mask`：`(B, H, W)`、bool，**True = padding**（與 PyTorch `key_padding_mask` 相同）；encoder 輸出的 1/16 mask 同義。
+  - `tgt_in`：`(B, T)`、int64，以 `<sos>` 開頭、`<pad>` 補齊。
+  - `forward` 回傳 `(B, T, V)`；V 由各模型自訂：A–C 為 `len(vocab.txt)`，D 可沿用 TrOCR tokenizer 或改用 vocab.txt（由 D 的負責人用實驗決定）。
+  - `generate` 回傳 B 個字串，token 以單一空白串接，不含特殊 token；`beam_size=1` 即 greedy。
+  - 模型 D 例外：`img` 由自己的 processor 產生（`(B, 3, 384, 384)`），`img_mask` 可忽略。
 - decoder 的內部超參數由各負責人自行決定，寫在 `configs/model_{a,b,c,d}.yaml`。
 
 ## 訓練
-- Python 3.11、PyTorch ≥2.7（CUDA 12.8）；套件版本鎖在 `requirements.txt`。
+- Python 3.11、PyTorch 2.11.0（cu128 wheel 的最後一版）；套件版本鎖在 `requirements.txt`。
 - seed=42、AMP、YAML config、TensorBoard 紀錄。
 - 以 val ExpRate 選 best checkpoint；命名格式 `{model}_{data}_ep{N}_exp{val}.pt`，放在共享 Drive。
 - 【TBD】公平比較的訓練預算：A–C 相同 epoch 數，或相同 GPU 時數。
 
 ## 評估【凍結】（唯一實作：`src/eval/metrics.py`）
-- 流程：預測與標註都先 normalize，再 tokenize，再比較；模型 D 的輸出也走同一流程。
+- 流程：預測與標註都先 normalize（`strict=False`），再 tokenize，再比較；模型 D 的輸出也走同一流程。
 - ExpRate：整條完全相同的比例。
-- ≤1 / ≤2：token edit distance ≤1 / ≤2 的比例。
-- SER：Σ edit distance / Σ 標註 token 數（corpus-level）。
+- ≤1 / ≤2：token edit distance ≤1 / ≤2 的比例（含完全正確）。
+- SER：Σ edit distance / Σ 標註 token 數（corpus-level；不含特殊 token）。
+- edit distance：標準 Levenshtein，插入、刪除、替換各算 1。
+- 指標一律回傳 0–1 的小數，顯示時再乘 100。preds 與 refs 長度不同、為空，或標註 token 總數為 0 時拋 `ValueError`。
+- test 一律不剔除樣本，分母固定 986。超過 `max_len` 的樣本（WAP 版 test 有 1 筆 204 token）照算，必然算錯。
 - 推論時間：i5-10210U、batch=1、beam=5、`torch.set_num_threads(4)`；先 warm-up 10 筆，只計 `generate()`，取 test set 平均。
 - 主表用 beam=5；另附 greedy。
 - 目標：ExpRate ≥35%、≤2 ≥55%、SER <15%、推論 <500 ms。
 
 ## Repo 結構
 `src/{data,models,train,eval,demo}/`、`configs/`、`scripts/`、`tests/`
-- main 受保護；每人開 feature branch → PR → 至少一人 review 後合併。
-- 用 ruff 做 format 與 lint。
+- main 受保護；每人開 feature branch → PR → 至少一人 review 後合併。（GitHub 免費方案的 private repo 無法設定 branch protection，目前靠大家遵守。）
+- 用 ruff 做 format 與 lint（`pyproject.toml`：line-length 100，規則 `E F I UP B`）。
 
 ## Git 規則
 - 禁止：git push --force、git reset --hard、直接 commit 到 main、rebase 已 push 的 branch。
