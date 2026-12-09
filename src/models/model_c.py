@@ -5,9 +5,12 @@
 1. ``DenseNetEncoder``（A–C 共用）→ ``feat (B, 684, h, w)``、``mask (B, h, w)``。
 2. 1×1 conv 把 684 維投影到 ``d_model``，加上 2D sine 位置編碼（前一半維度編 y、後一半編 x，
    用格子的絕對座標，不依影像大小正規化），再做 LayerNorm，攤平成 ``memory (B, h·w, d_model)``。
-3. token embedding × sqrt(d_model) + 1D sine 位置編碼 → ``nn.TransformerDecoder``
+3. token embedding → LayerNorm，加上 1D sine 位置編碼 → ``nn.TransformerDecoder``
    （pre-LN、causal mask；``<pad>`` 與影像 padding 都用 key padding mask 擋掉）
    → Linear 輸出 logits。
+   embedding 後接 LayerNorm（同 BTTR），不用「× sqrt(d_model)」：``nn.Embedding`` 預設以 N(0, 1)
+   初始化，再乘 sqrt(256) = 16 會讓 token 佔滿 residual stream（初始化時 cross-attention 的
+   影像訊號只佔約 2%），decoder 會先學成只看前文的語言模型，很久才開始看影像。
 
 推論：``generate`` 目前只做 greedy（``beam_size=1``）；beam search 由 A–C 共用的實作提供（12/14），
 它會用 ``encode`` + ``next_token_logprobs`` 這組單步介面。每一步都重算整段前綴，
@@ -92,6 +95,7 @@ class TransformerRecognizer(Recognizer):
         self.feature_norm = nn.LayerNorm(d_model)
 
         self.embedding = nn.Embedding(len(vocab), d_model, padding_idx=PAD_ID)
+        self.embed_norm = nn.LayerNorm(d_model)
         self.embed_dropout = nn.Dropout(dropout)
         layer = nn.TransformerDecoderLayer(
             d_model,
@@ -130,7 +134,7 @@ class TransformerRecognizer(Recognizer):
     def decode(self, tgt_in: Tensor, memory: Tensor, memory_mask: Tensor) -> Tensor:
         """Teacher forcing：``tgt_in (B, T)`` → logits ``(B, T, V)``。"""
         t = tgt_in.shape[1]
-        x = self.embedding(tgt_in) * math.sqrt(self.d_model)
+        x = self.embed_norm(self.embedding(tgt_in))
         x = x + sine_encoding_1d(torch.arange(t, device=x.device), self.d_model).to(x.dtype)
         x = self.embed_dropout(x)
         causal = torch.triu(torch.ones(t, t, dtype=torch.bool, device=x.device), diagonal=1)

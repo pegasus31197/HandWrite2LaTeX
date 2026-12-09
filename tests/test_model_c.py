@@ -140,6 +140,22 @@ def test_sine_encodings():
         sine_encoding_2d(2, 2, 6)
 
 
+def test_image_signal_not_drowned_at_init(vocab):
+    """預設設定（d_model 256）剛初始化時，換一張影像就要明顯改變輸出。
+
+    防止 token embedding 蓋過影像訊號：舊版「embedding × sqrt(d_model)」在這裡只有約 0.002，
+    64 筆真資料 240 步都還在當語言模型；改成 embedding → LayerNorm 後約 0.015–0.02。
+    """
+    torch.manual_seed(0)
+    model = TransformerRecognizer(vocab).eval()
+    img = (torch.rand(2, 1, 32, 64) > 0.8).float()
+    mask = torch.zeros(2, 32, 64, dtype=torch.bool)
+    tgt = torch.cat([torch.tensor([[SOS_ID]]), torch.randint(4, len(vocab), (1, 9))], 1)
+    with torch.no_grad():
+        logits = model(img, mask, tgt.expand(2, -1))
+    assert (logits[0] - logits[1]).std() / logits[0].std() > 0.007
+
+
 def test_overfits_two_samples(vocab):
     """整條管線（encoder → decoder → loss → generate）能學會兩筆不同的標註。"""
     torch.manual_seed(0)
