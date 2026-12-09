@@ -74,6 +74,39 @@ python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
 - 輸出：`last.pt`（續訓用）、`{model}_{data}_ep{N}_exp{val}.pt`（val ExpRate 最佳，只留一份）、`metrics.jsonl`、`tb/`（`tensorboard --logdir runs`）。
 - 在 Colab 上把 `--out` 指到 Google Drive（例如 `/content/drive/MyDrive/hw2latex/runs/c_crohme`）。
 - 接上新模型：在 `src/train/registry.py` 的 `MODEL_BUILDERS` 加一行，設定檔寫 `model.name`。
+- 每個 epoch 的 val 另外印出 `unseen`：只算標註沒出現在 train 的 val 樣本，比整體 val 更接近 test。
+
+訓練完用 test 評分（greedy；依長度分組，並輸出每筆預測的 tsv）：
+
+```bash
+python -m src.train.score_checkpoint --checkpoint runs/c_crohme/c_crohme_ep171_exp76.47.pt
+```
+
+### MathWriting 預訓練（模型 C 的實驗）
+
+下載 MathWriting 官方資料集（2.9 GB，中斷可續傳；不用解壓）：
+
+```bash
+python -m scripts.fetch_mathwriting
+```
+
+轉成與 CROHME 相同格式的 `data/mathwriting/`（照 CLAUDE.md 的兩步過濾，保留 102,349 筆；4 核心約 4 分鐘）：
+
+```bash
+python -m scripts.prepare_mathwriting
+```
+
+預訓練（約 10 萬筆 × 20 epoch），再用 CROHME 微調（從 `runs/c_mwpt/last.pt` 開始）：
+
+```bash
+python -m src.train.train --config configs/model_c_mwpt.yaml --out runs/c_mwpt
+```
+
+```bash
+python -m src.train.train --config configs/model_c_mwft.yaml --out runs/c_mwft
+```
+
+Windows 上每個 DataLoader worker 會各複製一份約 500 MB 的筆跡資料（4 個 worker 共約 2.5 GB 記憶體）。
 
 Windows 上長時間訓練：
 

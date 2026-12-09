@@ -23,6 +23,15 @@
 - CUDA 上用 fp16 autocast + GradScaler（T4 與 5070 同一套）；loss 一律以 float32 計算。
 - train 用線上資料增強（``CrohmeDataset(augment=True)``）；每個 epoch 結束用 val 跑 greedy
   ``generate``，以 ``src/eval/metrics.py`` 計算 ExpRate，依此挑 best（同分時看 SER）。
+- 另外記錄 ``unseen_*``：只算「標註沒有出現在這次 train」的 val 樣本。CROHME 的 train 有大量
+  重複的式子，val 約 45% 的標註在 train 出現過，整體 val 會高估對新式子的能力；
+  ``unseen_*`` 只供參考，不影響挑 best。
+
+預訓練 → 微調：
+
+- ``data.val_root``：val 改從另一個資料夾讀（例如用 MathWriting 預訓練時，仍用 CROHME val 監控）。
+- ``train.init_from``：開訓前先載入另一個 checkpoint 的模型權重（optimizer、排程從頭開始）；
+  ``--resume`` 時忽略（權重從 ``last.pt`` 來）。
 """
 
 import argparse
@@ -67,8 +76,9 @@ TRAIN_DEFAULTS: dict[str, Any] = {
     "log_every": 50,
     "val_every": 1,
     "val_max_len": 200,
+    "init_from": None,  # 預訓練的 checkpoint 路徑（只載入模型權重）
 }
-DATA_DEFAULTS: dict[str, Any] = {"root": "data/processed", "name": "crohme"}
+DATA_DEFAULTS: dict[str, Any] = {"root": "data/processed", "name": "crohme", "val_root": None}
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
@@ -100,9 +110,19 @@ def _autocast(device: torch.device, enabled: bool) -> torch.autocast:
 
 
 def evaluate(
-    model: nn.Module, loader: DataLoader, device: torch.device, *, amp: bool, max_len: int
+    model: nn.Module,
+    loader: DataLoader,
+    device: torch.device,
+    *,
+    amp: bool,
+    max_len: int,
+    seen: set[str] | None = None,
 ) -> dict[str, float]:
-    """greedy ``generate`` + 凍結的評估指標。"""
+    """greedy ``generate`` + 凍結的評估指標。
+
+    給了 ``seen``（train 的標註集合）時，另外回傳 ``unseen_n`` 與
+    ``unseen_{exp_rate,within_1,within_2,ser}``：只算標註不在 ``seen`` 裡的樣本。
+    """
     model.eval()
     preds: list[str] = []
     refs: list[str] = []
@@ -112,7 +132,21 @@ def evaluate(
             mask = batch["img_mask"].to(device, non_blocking=True)
             preds += model.generate(img, mask, beam_size=1, max_len=max_len)
             refs += batch["latex"]
-    return compute_metrics(preds, refs)
+    metrics = compute_metrics(preds, refs)
+    if seen is not None:
+        idx = [i for i, r in enumerate(refs) if r not in seen]
+        metrics["unseen_n"] = len(idx)
+        if idx:
+            unseen = compute_metrics([preds[i] for i in idx], [refs[i] for i in idx])
+            metrics.update({f"unseen_{k}": v for k, v in unseen.items()})
+    return metrics
+
+
+def _labels(ds: Dataset) -> set[str]:
+    """Dataset（或它的 Subset）裡所有標註的集合。"""
+    if isinstance(ds, Subset):
+        return {ds.dataset.rows[i][1] for i in ds.indices}
+    return {latex for _, latex in ds.rows}
 
 
 def _subset(ds: Dataset, n: int | None) -> Dataset:
@@ -165,7 +199,9 @@ def train(
     vocab = Vocab.from_file(REPO_ROOT / "vocab.txt")
     root = Path(data_root or cfg["data"]["root"])
     train_ds = _subset(CrohmeDataset(root, "train", vocab, augment=tcfg["augment"]), subset)
-    val_ds = _subset(CrohmeDataset(root, "val", vocab), subset)
+    val_root = Path(cfg["data"]["val_root"]) if cfg["data"]["val_root"] else root
+    val_ds = _subset(CrohmeDataset(val_root, "val", vocab), subset)
+    train_labels = _labels(train_ds)
     workers = int(tcfg["num_workers"])
     sampler_gen = torch.Generator()
     train_loader = DataLoader(
@@ -199,6 +235,10 @@ def train(
     scaler = torch.amp.GradScaler(dev.type, enabled=use_amp)
 
     start_epoch, step, best = 0, 0, None
+    if tcfg["init_from"] and not resume:
+        init = checkpoint.load(tcfg["init_from"])
+        model.load_state_dict(init["model"])
+        print(f"從 {tcfg['init_from']}（epoch {init.get('epoch')}）載入模型權重", flush=True)
     if resume:
         state = checkpoint.load(last_path)
         if state["config"]["model"] != cfg["model"]:
@@ -277,7 +317,14 @@ def train(
 
         if (epoch + 1) % tcfg["val_every"] == 0 or epoch + 1 == tcfg["epochs"]:
             t1 = time.perf_counter()
-            metrics = evaluate(model, val_loader, dev, amp=use_amp, max_len=tcfg["val_max_len"])
+            metrics = evaluate(
+                model,
+                val_loader,
+                dev,
+                amp=use_amp,
+                max_len=tcfg["val_max_len"],
+                seen=train_labels,
+            )
             record["val"] = metrics
             record["val_sec"] = round(time.perf_counter() - t1, 1)
             for k, v in metrics.items():
@@ -324,6 +371,11 @@ def train(
                 f"≤2 {m['within_2']:.2%} SER {m['ser']:.2%}"
                 + ("（新最佳）" if record.get("new_best") else "")
             )
+            if m.get("unseen_n"):
+                val_text += (
+                    f"｜unseen {m['unseen_n']} 筆 ExpRate {m['unseen_exp_rate']:.2%} "
+                    f"SER {m['unseen_ser']:.2%}"
+                )
         print(
             f"== epoch {epoch + 1}/{tcfg['epochs']} loss {record['loss']:.4f} "
             f"{train_time:.0f}s{val_text}",

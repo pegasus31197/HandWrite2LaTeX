@@ -19,7 +19,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader
 
-from src.data.dataset import CrohmeDataset, collate
+from src.data.dataset import CrohmeDataset, collate, read_tsv
 from src.data.normalize import normalize, tokenize
 from src.data.vocab import Vocab
 from src.eval.metrics import compute_metrics
@@ -49,7 +49,10 @@ def score_checkpoint(
     out_tsv: str | Path | None = None,
     num_workers: int = 2,
 ) -> dict[str, Any]:
-    """回傳 ``{"metrics", "by_length", "n", "seconds", "tsv"}``。"""
+    """回傳 ``{"metrics", "by_length", "unseen", "n", "seconds", "tsv"}``。
+
+    ``unseen``：只算標註沒有出現在 ``{data_root}/train.tsv`` 的樣本（split 為 train 時是 None）。
+    """
     state = checkpoint.load(checkpoint_path)
     cfg = state["config"]
     dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
@@ -81,6 +84,14 @@ def score_checkpoint(
     seconds = time.perf_counter() - start
 
     metrics = compute_metrics(preds, refs)
+    unseen = None
+    train_tsv = root / "train.tsv"
+    if split != "train" and train_tsv.exists():
+        seen = {latex for _, latex in read_tsv(train_tsv)}
+        idx = [i for i, r in enumerate(refs) if r not in seen]
+        unseen = {"n": len(idx)}
+        if idx:
+            unseen.update(compute_metrics([preds[i] for i in idx], [refs[i] for i in idx]))
     by_length = []
     lengths = [len(tokenize(normalize(r))) for r in refs]
     for lo, hi in LENGTH_BINS:
@@ -101,6 +112,7 @@ def score_checkpoint(
     return {
         "metrics": metrics,
         "by_length": by_length,
+        "unseen": unseen,
         "n": len(refs),
         "seconds": seconds,
         "tsv": str(tsv),
@@ -146,6 +158,12 @@ def main(argv: list[str] | None = None) -> int:
         f"筆數 {r['n']}｜ExpRate {_pct(m['exp_rate'])}｜≤1 {_pct(m['within_1'])}"
         f"｜≤2 {_pct(m['within_2'])}｜SER {_pct(m['ser'])}｜{r['seconds']:.0f} s"
     )
+    u = r["unseen"]
+    if u and u["n"]:
+        print(
+            f"標註沒出現在 train 的 {u['n']} 筆：ExpRate {_pct(u['exp_rate'])}"
+            f"｜≤2 {_pct(u['within_2'])}｜SER {_pct(u['ser'])}"
+        )
     print("依標註長度（token 數）：")
     for b in r["by_length"]:
         print(

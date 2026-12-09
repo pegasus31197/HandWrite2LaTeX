@@ -74,7 +74,8 @@ def test_load_config_defaults_and_typos(tmp_path):
     cfg = load_config(path)
     assert cfg["train"]["lr"] == 0.001
     assert cfg["train"]["seed"] == TRAIN_DEFAULTS["seed"] == 42
-    assert cfg["data"] == {"root": "data/processed", "name": "crohme"}
+    assert cfg["data"] == {"root": "data/processed", "name": "crohme", "val_root": None}
+    assert cfg["train"]["init_from"] is None
 
     path.write_text("model: {name: c}\ntrain: {learning_rate: 0.001}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="learning_rate"):
@@ -88,6 +89,17 @@ def test_repo_configs_load():
     cfg = load_config("configs/model_c.yaml")
     assert cfg["model"]["name"] == "c"
     assert cfg["train"]["warmup_steps"] > 0
+
+
+def test_mathwriting_configs_share_model():
+    """預訓練與微調的 model 區段必須與 model_c.yaml 相同，權重才接得上。"""
+    base = load_config("configs/model_c.yaml")
+    pre = load_config("configs/model_c_mwpt.yaml")
+    ft = load_config("configs/model_c_mwft.yaml")
+    assert base["model"] == pre["model"] == ft["model"]
+    assert pre["data"]["val_root"] == base["data"]["root"]
+    assert ft["train"]["init_from"] == "runs/c_mwpt/last.pt"
+    assert ft["data"]["root"] == base["data"]["root"]
 
 
 def test_build_model_unknown():
@@ -131,7 +143,13 @@ def test_train_outputs_and_resume_matches_uninterrupted(processed, tmp_path):
     assert len(list(full.glob("c_crohme_ep*.pt"))) == 1  # 只留最佳的一份
     records = [json.loads(line) for line in (full / "metrics.jsonl").read_text().splitlines()]
     assert [r["epoch"] for r in records] == [1, 2, 3]
-    assert {"exp_rate", "within_1", "within_2", "ser"} == set(records[0]["val"])
+    metric_keys = {"exp_rate", "within_1", "within_2", "ser"}
+    assert metric_keys | {"unseen_n"} | {f"unseen_{k}" for k in metric_keys} == set(
+        records[0]["val"]
+    )
+    # 測試資料每筆標註都不同，所以 val 全部都是 unseen
+    val = records[0]["val"]
+    assert val["unseen_n"] == 1 and val["unseen_exp_rate"] == val["exp_rate"]
     assert (full / "config.yaml").exists() and any((full / "tb").iterdir())
 
     # 最佳模型檔：weights_only 可載入，能重建模型
@@ -201,6 +219,65 @@ def test_score_checkpoint_on_test_split(processed, tmp_path):
     rows = (tmp_path / "run" / f"{best.stem}_test_greedy.tsv").read_text("utf-8").splitlines()
     assert len(rows) == 1 and rows[0].split("\t")[:2] == ["e0", "x"]
     assert sum(b["n"] for b in r["by_length"]) == 1
+    assert r["unseen"]["n"] == 1  # test 的 "x" 不在 train 裡
     args = ["--checkpoint", str(best), "--device", "cpu", "--num-workers", "0", "--max-len", "10"]
     assert score_main([*args, "--split", "val", "--out", str(tmp_path / "v.tsv")]) == 0
     assert (tmp_path / "v.tsv").exists()
+
+
+def test_evaluate_unseen_subset(processed):
+    from torch.utils.data import DataLoader
+
+    from src.data.dataset import CrohmeDataset, collate
+    from src.data.vocab import Vocab
+    from src.train.train import evaluate
+
+    vocab = Vocab.from_file("vocab.txt")
+    torch.manual_seed(0)
+    model = build_model(SMALL_MODEL, vocab)
+    ds = CrohmeDataset(processed, "train", vocab)
+    loader = DataLoader(ds, batch_size=8, collate_fn=collate)
+    labels = [latex for _, latex in ds.rows]
+    m = evaluate(model, loader, torch.device("cpu"), amp=False, max_len=5, seen=set(labels[:5]))
+    assert m["unseen_n"] == len(labels) - 5
+    assert 0 <= m["unseen_exp_rate"] <= 1
+    m = evaluate(model, loader, torch.device("cpu"), amp=False, max_len=5, seen=set(labels))
+    assert m["unseen_n"] == 0 and "unseen_exp_rate" not in m
+    assert "unseen_n" not in evaluate(model, loader, torch.device("cpu"), amp=False, max_len=5)
+
+
+def test_init_from_and_val_root(processed, tmp_path):
+    """init_from 只載入權重；val_root 讓 val 從另一個資料夾讀。"""
+    pre = train(write_config(tmp_path / "pre.yaml", processed, epochs=1), tmp_path / "pre")
+    init_path = tmp_path / "pre" / pre["best"]["file"]
+
+    # lr = 0、weight decay = 0：參數不會動，last.pt 的參數應與 init_from 相同
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "val.tsv").write_text((processed / "val.tsv").read_text("utf-8"), "utf-8")
+    (other / "val_ink.jsonl.gz").write_bytes((processed / "val_ink.jsonl.gz").read_bytes())
+    for png in (processed / "val").glob("*.png"):
+        (other / "val").mkdir(exist_ok=True)
+        (other / "val" / png.name).write_bytes(png.read_bytes())
+    config = write_config(
+        tmp_path / "ft.yaml",
+        processed,
+        epochs=1,
+        lr=0.0,
+        weight_decay=0.0,
+        init_from=str(init_path),
+    )
+    cfg = yaml.safe_load(config.read_text("utf-8"))
+    cfg["data"]["val_root"] = str(other)
+    config.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    train(config, tmp_path / "ft", device="cpu")
+
+    init = checkpoint.load(init_path)["model"]
+    last = checkpoint.load(tmp_path / "ft" / "last.pt")["model"]
+    from src.data.vocab import Vocab
+
+    names = {
+        n for n, _ in build_model(SMALL_MODEL, Vocab.from_file("vocab.txt")).named_parameters()
+    }
+    for name in names:
+        assert torch.equal(init[name], last[name]), name

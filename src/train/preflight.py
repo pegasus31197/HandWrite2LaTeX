@@ -55,16 +55,21 @@ def check_env(dev: torch.device) -> list[str]:
     return lines
 
 
-def check_data(root: Path) -> tuple[list[str], dict[str, int]]:
+def check_data(
+    root: Path, val_root: Path | None = None, *, crohme: bool = True
+) -> tuple[list[str], dict[str, int]]:
+    """各 split 的筆數；``crohme=False``（例如 MathWriting 預訓練）時只檢查 train 與 val。"""
     lines, counts = [], {}
-    for split, expected in EXPECTED_COUNTS.items():
-        tsv = root / f"{split}.tsv"
+    splits = EXPECTED_COUNTS if crohme else {"train": None, "val": None}
+    for split, expected in splits.items():
+        base = val_root if (split == "val" and val_root) else root
+        tsv = base / f"{split}.tsv"
         if not tsv.exists():
-            lines.append(f"  ！找不到 {tsv}：先跑 scripts.fetch_crohme 與 scripts.prepare_crohme")
+            lines.append(f"  ！找不到 {tsv}：先準備資料（見 README）")
             continue
         counts[split] = len(read_tsv(tsv))
-        ink = root / f"{split}_ink.jsonl.gz"
-        mark = "" if counts[split] == expected else f"  ！應為 {expected:,}"
+        ink = base / f"{split}_ink.jsonl.gz"
+        mark = "" if expected in (None, counts[split]) else f"  ！應為 {expected:,}"
         lines.append(f"{split}: {counts[split]:,} 筆{mark}{'' if ink.exists() else '  ！缺筆跡檔'}")
     return lines, counts
 
@@ -167,7 +172,9 @@ def main(argv: list[str] | None = None) -> int:
     print("== 2. 資料", flush=True)
     root = Path(args.data or cfg["data"]["root"])
     vocab = Vocab.from_file(REPO_ROOT / "vocab.txt")
-    data_lines, counts = check_data(root)
+    val_root = Path(cfg["data"]["val_root"]) if cfg["data"]["val_root"] else root
+    crohme = str(cfg["data"]["name"]).startswith("crohme") and val_root == root
+    data_lines, counts = check_data(root, val_root, crohme=crohme)
     data_lines.append(f"vocab: {len(vocab)} 個 token")
     print("\n".join(data_lines))
     summary += data_lines
@@ -175,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         print("資料不齊，停止。")
         return 1
     train_ds = CrohmeDataset(root, "train", vocab, augment=tcfg["augment"])
-    val_ds = CrohmeDataset(root, "val", vocab)
+    val_ds = CrohmeDataset(val_root, "val", vocab)
 
     print("== 3. 資料讀取速度（線上增強）", flush=True)
     workers = int(tcfg["num_workers"])
