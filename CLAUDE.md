@@ -121,6 +121,11 @@ class Recognizer(nn.Module):
 - Python 3.11、PyTorch 2.11.0（cu128 wheel 的最後一版）；套件版本鎖在 `requirements.txt`。
 - seed=42、AMP、YAML config、TensorBoard 紀錄。
 - 以 val ExpRate 選 best checkpoint；命名格式 `{model}_{data}_ep{N}_exp{val}.pt`，放在共享 Drive。
+- 共用訓練框架（負責：林玄晉）：`python -m src.train.train --config configs/model_{a,b,c}.yaml --out <輸出資料夾>`，中斷後加 `--resume` 續訓。
+  - 設定檔三個區段：`model`（`name` 對應 `src/train/registry.py` 的 `MODEL_BUILDERS`）、`train`、`data`；沒寫的鍵用 `src/train/train.py` 的預設值，打錯的鍵會報錯。
+  - AdamW；線性 warmup 後 cosine 降到 `lr × min_lr_ratio`；CUDA 上 fp16 autocast + GradScaler，loss 以 float32 計算；grad clip 1.0。
+  - 每個 epoch 用 val 跑 greedy `generate`、以 `src/eval/metrics.py` 算 ExpRate 挑 best（同分看 SER）。`{exp}` 為 val ExpRate 的百分比、小數兩位（如 `c_crohme_ep37_exp43.21.pt`）。
+  - checkpoint 只含 tensor 與基本型別，可用 `torch.load(weights_only=True)` 載入；best 檔只有 `model`（state_dict）、`config`、`epoch`、`val`。
 - 【TBD】公平比較的訓練預算：A–C 相同 epoch 數，或相同 GPU 時數。
 
 ## 評估【凍結】（唯一實作：`src/eval/metrics.py`）

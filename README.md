@@ -55,3 +55,16 @@ python -m scripts.prepare_crohme --train data/raw/crohme2014/train --test data/r
 ```bash
 python -m scripts.build_vocab --input data/processed/train.tsv --output vocab.txt
 ```
+
+## 訓練（A–C 共用框架）
+
+```bash
+python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
+```
+
+- 中斷後（例如 Colab 斷線）重跑同一行加 `--resume`，從 `runs/c_crohme/last.pt` 接著訓練，結果與一次跑完相同。
+- `--stop-after N`：這次只跑 N 個 epoch 就存檔結束，之後用 `--resume` 接著跑。
+- 試跑：`--subset 64 --epochs 2`（只用前 64 筆）。
+- 輸出：`last.pt`（續訓用）、`{model}_{data}_ep{N}_exp{val}.pt`（val ExpRate 最佳，只留一份）、`metrics.jsonl`、`tb/`（`tensorboard --logdir runs`）。
+- 在 Colab 上把 `--out` 指到 Google Drive（例如 `/content/drive/MyDrive/hw2latex/runs/c_crohme`）。
+- 接上新模型：在 `src/train/registry.py` 的 `MODEL_BUILDERS` 加一行，設定檔寫 `model.name`。
