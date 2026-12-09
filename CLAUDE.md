@@ -94,7 +94,11 @@ NCUE 深度學習期末專題，4 人。
 - `max_len = 200`（含 `<eos>`）。
 
 ## 模型
-- A–C 共用 encoder：DenseNet-B（WAP 設定），輸出 1/16 解析度的 feature map 與 mask。
+- A–C 共用 encoder：DenseNet-B（WAP 設定），輸出 1/16 解析度的 feature map 與 mask。唯一實作：`src/models/encoder.py` 的 `DenseNetEncoder`（負責：林玄晉）。
+  - 介面：`forward(img, img_mask) -> (feat, mask)`；`feat` 為 `(B, 684, ceil(H/16), ceil(W/16))`，`mask` 為 `(B, ceil(H/16), ceil(W/16))` bool、True = padding；16×16 區塊內有任一有效像素即算有效。H、W 不是 16 的倍數時 encoder 自己在右、下補 0。
+  - 架構：7×7 conv（48 ch、stride 2）+ 2×2 max pool → 3 個 dense block（bottleneck、每個 16 層、growth rate 24）、之間 2 個 transition（channel × 0.5、2×2 avg pool）→ BatchNorm；dropout 0.2；約 2.98 M 參數。
+  - A–C 各自建立一份、從頭訓練（不用 ImageNet 權重），程式與超參數相同，不在各模型 config 裡改；位置編碼、降維、pooling 由各 decoder 處理。A–C 開訓後視同凍結。
+  - 量顯存與速度：`python -m src.models.encoder`（GPU 上量 128 × 1024 各 batch size 的峰值顯存；CPU 上量推論時間）。
 - A：GRU decoder（無 attention）；B：GRU + attention（需能輸出熱力圖）；C：Transformer decoder；D：`microsoft/trocr-small-handwritten` 微調。
 - 統一介面（`src/models/base.py`）：
 
