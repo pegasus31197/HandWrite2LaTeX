@@ -1,6 +1,6 @@
 # HandWrite2LaTeX
 
-手寫數學式辨識（Handwritten Math → LaTeX）。NCUE 深度學習期末專題。規格見 [CLAUDE.md](CLAUDE.md)。
+手寫數學式辨識（Handwritten Math → LaTeX）。規格見 [CLAUDE.md](CLAUDE.md)。
 
 ## 安裝
 
