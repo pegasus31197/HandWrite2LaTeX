@@ -130,6 +130,16 @@ class Recognizer(nn.Module):
 - 開 PR 前跑：ruff format、ruff check、pytest。
 - 每次執行 git 指令前，用一句話說明它做什麼。
 
+## GitHub 學習模式（我是 git/GitHub 完全新手，也是 repo owner）
+- 假設我不懂任何 git 名詞。第一次出現的名詞（repo、commit、branch、push、pull、PR、merge、conflict 等）先用一句白話＋生活比喻解釋。
+- 每次互動先告訴我「目前在整個流程的哪一步」，以及「下一步我該在 GitHub 網站或終端機做什麼」。
+- GitHub 網站操作：給逐步點擊路徑（例：Settings → Branches → Add rule），標明要勾選/填入的具體內容。
+- 終端機操作：先列出指令並逐行說明用途與預期輸出，再執行；一次不超過 3 個指令。
+- 以下由我親手做，Claude 只給步驟：建立 repo、branch protection、邀請 collaborator、merge PR、處理 merge conflict、release/tag。
+- 每個 PR 完成後，附 3 行以內「這次學到的 git 概念」。
+- 遇到錯誤（rejected push、conflict、detached HEAD）先用白話解釋原因，再給修法；不要用 force。
+- 我說「不懂」時，換一個比喻重講，不要只重複原句。
+
 ## Demo
 - Gradio：Sketchpad 畫布 + 圖片上傳；模型下拉選單；輸出 LaTeX 文字框與 KaTeX 渲染。
 - 所有輸入都必須經過 `src/data/preprocess.py`（裁切 bounding box、轉成黑底白字、縮放），與訓練一致。
