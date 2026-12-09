@@ -42,7 +42,7 @@ def _gb(n: float) -> str:
 def check_env(dev: torch.device) -> list[str]:
     lines = [f"Python {sys.version.split()[0]}｜torch {torch.__version__}"]
     if sys.version_info[:2] != (3, 11):
-        lines.append("  ⚠ 規格是 Python 3.11")
+        lines.append("  ！規格是 Python 3.11")
     if dev.type != "cuda":
         lines.append("裝置：CPU（沒有用 GPU，數字只供參考）")
         return lines
@@ -50,7 +50,7 @@ def check_env(dev: torch.device) -> list[str]:
     arch = f"sm_{props.major}{props.minor}"
     lines.append(f"GPU {props.name}｜{arch}｜顯存 {_gb(props.total_memory)}")
     if arch not in torch.cuda.get_arch_list():
-        lines.append(f"  ⚠ 這個 torch 不支援 {arch}，請照 requirements 裝 cu128")
+        lines.append(f"  ！這個 torch 不支援 {arch}，請照 requirements 裝 cu128")
     torch.ones(8, device=dev).sum().item()  # 架構不支援時這裡會直接報錯
     return lines
 
@@ -60,12 +60,12 @@ def check_data(root: Path) -> tuple[list[str], dict[str, int]]:
     for split, expected in EXPECTED_COUNTS.items():
         tsv = root / f"{split}.tsv"
         if not tsv.exists():
-            lines.append(f"  ⚠ 找不到 {tsv}：先跑 scripts.fetch_crohme 與 scripts.prepare_crohme")
+            lines.append(f"  ！找不到 {tsv}：先跑 scripts.fetch_crohme 與 scripts.prepare_crohme")
             continue
         counts[split] = len(read_tsv(tsv))
         ink = root / f"{split}_ink.jsonl.gz"
-        mark = "" if counts[split] == expected else f"  ⚠ 應為 {expected:,}"
-        lines.append(f"{split}: {counts[split]:,} 筆{mark}{'' if ink.exists() else '  ⚠ 缺筆跡檔'}")
+        mark = "" if counts[split] == expected else f"  ！應為 {expected:,}"
+        lines.append(f"{split}: {counts[split]:,} 筆{mark}{'' if ink.exists() else '  ！缺筆跡檔'}")
     return lines, counts
 
 
@@ -138,6 +138,10 @@ def _fmt_time(sec: float) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows 主控台或 Tee-Object 用 cp950 時，印不出的字改成 ? 而不是中斷程式
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description="開訓前檢查")
     parser.add_argument("--config", default="configs/model_c.yaml")
     parser.add_argument("--data", help="覆寫設定檔的 data.root")
@@ -212,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         epoch_sec = max(steps * sec, counts["train"] / rate)  # GPU 或資料讀取，取慢的
         rows[bs] = epoch_sec
         mem = f"{_gb(worst_peak)} | {_gb(real_peak)}" if dev.type == "cuda" else "— | —"
-        flag = "" if not total_mem or worst_peak < 0.85 * total_mem else "  ⚠ 接近上限"
+        flag = "" if not total_mem or worst_peak < 0.85 * total_mem else "  ！接近上限"
         line = f"{bs:5d} | {mem} | {sec * 1000:.0f} ms | {_fmt_time(epoch_sec)}{flag}"
         print(line, flush=True)
         summary.append(line)

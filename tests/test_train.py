@@ -184,5 +184,5 @@ def test_preflight_runs_on_cpu(processed, tmp_path, capsys):
     assert preflight(args) == 0
     out = capsys.readouterr().out
     assert "開訓前檢查摘要" in out
-    assert "⚠ 應為 8,392" in out  # 測試資料只有 19 筆 train
+    assert "！應為 8,392" in out  # 測試資料只有 19 筆 train
     assert "推估 3 個 epoch" in out

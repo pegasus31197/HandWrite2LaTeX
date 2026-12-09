@@ -29,6 +29,7 @@ import argparse
 import json
 import math
 import random
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -334,6 +335,10 @@ def train(
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Windows 主控台或 Tee-Object 用 cp950 時，印不出的字改成 ? 而不是中斷程式
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description="A–C 共用的訓練框架")
     parser.add_argument("--config", required=True, help="例如 configs/model_c.yaml")
     parser.add_argument("--out", required=True, help="輸出資料夾（Colab 請指到 Google Drive）")
