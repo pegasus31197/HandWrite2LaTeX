@@ -173,3 +173,16 @@ def test_resume_rejects_changed_model(processed, tmp_path):
         train(config, tmp_path / "run", device="cpu", resume=True)
     with pytest.raises(FileNotFoundError):
         train(config, tmp_path / "nothing", device="cpu", resume=True)
+
+
+def test_preflight_runs_on_cpu(processed, tmp_path, capsys):
+    from src.train.preflight import main as preflight
+
+    config = write_config(tmp_path / "c.yaml", processed)
+    args = ["--config", str(config), "--device", "cpu", "--batch-sizes", "2"]
+    args += ["--steps", "1", "--throughput-samples", "8", "--val-samples", "2"]
+    assert preflight(args) == 0
+    out = capsys.readouterr().out
+    assert "開訓前檢查摘要" in out
+    assert "⚠ 應為 8,392" in out  # 測試資料只有 19 筆 train
+    assert "推估 3 個 epoch" in out

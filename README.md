@@ -58,6 +58,12 @@ python -m scripts.build_vocab --input data/processed/train.tsv --output vocab.tx
 
 ## 訓練（A–C 共用框架）
 
+開訓前先在要訓練的機器上跑一次檢查（環境、資料筆數、各 batch size 的顯存與速度、推估總時數），把最後的摘要貼給框架負責人：
+
+```bash
+python -m src.train.preflight --config configs/model_c.yaml
+```
+
 ```bash
 python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
 ```
@@ -68,3 +74,9 @@ python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
 - 輸出：`last.pt`（續訓用）、`{model}_{data}_ep{N}_exp{val}.pt`（val ExpRate 最佳，只留一份）、`metrics.jsonl`、`tb/`（`tensorboard --logdir runs`）。
 - 在 Colab 上把 `--out` 指到 Google Drive（例如 `/content/drive/MyDrive/hw2latex/runs/c_crohme`）。
 - 接上新模型：在 `src/train/registry.py` 的 `MODEL_BUILDERS` 加一行，設定檔寫 `model.name`。
+
+Windows 上長時間訓練：
+
+- 插電，並把「設定 → 系統 → 電源 → 睡眠」設成「永不」，電腦睡著訓練就會中斷（中斷了就加 `--resume` 接著跑）。
+- 同時把輸出存成檔案：`python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme 2>&1 | Tee-Object -FilePath runs/c_crohme.log`
+- 另開一個終端機看曲線：`tensorboard --logdir runs`，瀏覽器開 http://localhost:6006
