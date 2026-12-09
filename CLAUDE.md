@@ -130,7 +130,8 @@ class Recognizer(nn.Module):
 - 開 PR 前跑：ruff format、ruff check、pytest。
 - 每次執行 git 指令前，用一句話說明它做什麼。
 
-## GitHub 學習模式（我是 git/GitHub 完全新手，也是 repo owner）
+## GitHub 學習模式（只適用於 repo owner pegasus31197 的 session；其他組員的 session 忽略本節）
+本節的「我」指 repo owner，他是 git/GitHub 完全新手。
 - 假設我不懂任何 git 名詞。第一次出現的名詞（repo、commit、branch、push、pull、PR、merge、conflict 等）先用一句白話＋生活比喻解釋。
 - 每次互動先告訴我「目前在整個流程的哪一步」，以及「下一步我該在 GitHub 網站或終端機做什麼」。
 - GitHub 網站操作：給逐步點擊路徑（例：Settings → Branches → Add rule），標明要勾選/填入的具體內容。
