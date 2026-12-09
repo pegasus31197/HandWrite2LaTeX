@@ -186,3 +186,21 @@ def test_preflight_runs_on_cpu(processed, tmp_path, capsys):
     assert "開訓前檢查摘要" in out
     assert "！應為 8,392" in out  # 測試資料只有 19 筆 train
     assert "推估 3 個 epoch" in out
+
+
+def test_score_checkpoint_on_test_split(processed, tmp_path):
+    from src.train.score_checkpoint import main as score_main
+    from src.train.score_checkpoint import score_checkpoint
+
+    cfg = write_config(tmp_path / "c.yaml", processed, epochs=1)
+    result = train(cfg, tmp_path / "run", device="cpu")
+    best = tmp_path / "run" / result["best"]["file"]
+    r = score_checkpoint(best, split="test", device="cpu", num_workers=0, max_len=10)
+    assert r["n"] == 1  # test 一律不剔除
+    assert set(r["metrics"]) >= {"exp_rate", "within_1", "within_2", "ser"}
+    rows = (tmp_path / "run" / f"{best.stem}_test_greedy.tsv").read_text("utf-8").splitlines()
+    assert len(rows) == 1 and rows[0].split("\t")[:2] == ["e0", "x"]
+    assert sum(b["n"] for b in r["by_length"]) == 1
+    args = ["--checkpoint", str(best), "--device", "cpu", "--num-workers", "0", "--max-len", "10"]
+    assert score_main([*args, "--split", "val", "--out", str(tmp_path / "v.tsv")]) == 0
+    assert (tmp_path / "v.tsv").exists()
