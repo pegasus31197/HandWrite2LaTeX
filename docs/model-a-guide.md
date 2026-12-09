@@ -183,6 +183,8 @@ data:
 
 `make_images` 這類 helper 和 overfit 測試可以直接從 `test_model_c.py` 複製過來改。
 
+overfit 測試在訓練前，建議把**所有** `nn.Dropout` 的 `p` 設成 0（包含 encoder 裡面的）。只有 2 筆資料時，dropout 會讓 encoder 的 BatchNorm 統計值在 train 和 eval 模式下對不上，eval 時可能差一兩個 token（模型 B 的原型實測到這個現象）。
+
 ## 5. 驗證與訓練的順序
 
 1. `pytest` 全部通過。
