@@ -55,3 +55,22 @@ python -m scripts.prepare_crohme --train data/raw/crohme2014/train --test data/r
 ```bash
 python -m scripts.build_vocab --input data/processed/train.tsv --output vocab.txt
 ```
+
+## Demo：Zenbook Duo 書寫板
+
+在 C 面（ScreenPad Plus）手寫、按「揭曉」後在主螢幕顯示結果（KaTeX 渲染、LaTeX、SymPy 計算、模型看到的影像）。
+兩頁在同一個瀏覽器內同步，建議用 Edge 或 Chrome；不需要網路（KaTeX 已放在 `src/demo/static/vendor/`）。
+
+```bash
+python -m src.demo.board --checkpoint path/to/model_c.pt
+```
+
+模型還沒訓練好時，可以用示範模式先測 UI（不跑模型，輪流回傳示範結果，結果頁會標示「結果是假的」）：
+
+```bash
+python -m src.demo.board --stub
+```
+
+1. 啟動後瀏覽器會開書寫板 `http://127.0.0.1:8000/board`：把視窗拖到 C 面，按「全螢幕」。
+2. 在書寫板按「主螢幕」開結果頁（第一次會詢問「視窗管理」權限，允許後會直接開在主螢幕），按「全螢幕」。
+3. 寫完按「揭曉」（或 Enter）。偵測到觸控筆後會忽略手指（防手掌誤觸）；筆的橡皮擦端或側鍵可以擦掉整條筆畫。
