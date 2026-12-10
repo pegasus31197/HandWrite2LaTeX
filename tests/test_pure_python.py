@@ -14,8 +14,10 @@ MODULES = [
     "src.eval.metrics",
     "scripts.build_vocab",
     "scripts.fetch_crohme",
+    "scripts.fetch_mathwriting",
     "scripts.inventory_labels",
     "scripts.prepare_crohme",
+    "scripts.prepare_mathwriting",
 ]
 
 

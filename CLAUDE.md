@@ -126,6 +126,10 @@ class Recognizer(nn.Module):
   - AdamW；線性 warmup 後 cosine 降到 `lr × min_lr_ratio`；CUDA 上 fp16 autocast + GradScaler，loss 以 float32 計算；grad clip 1.0。
   - 每個 epoch 用 val 跑 greedy `generate`、以 `src/eval/metrics.py` 算 ExpRate 挑 best（同分看 SER）。`{exp}` 為 val ExpRate 的百分比、小數兩位（如 `c_crohme_ep37_exp43.21.pt`）。
   - checkpoint 只含 tensor 與基本型別，可用 `torch.load(weights_only=True)` 載入；best 檔只有 `model`（state_dict）、`config`、`epoch`、`val`。
+  - val 另外記錄 `unseen_*`：只算標註沒出現在這次 train 的樣本（CROHME val 約 45% 的標註在 train 出現過，整體 val 會高估）。只供參考，不影響挑 best。
+  - 預訓練 → 微調：`train.init_from`（先載入另一個 checkpoint 的權重）、`data.val_root`（val 從另一個資料夾讀）。
+  - 快速評分：`python -m src.train.score_checkpoint --checkpoint <pt> --split test`（greedy；輸出 `id\tref\tpred` 的 tsv、依長度分組與 unseen 指標）。
+- MathWriting 預訓練（實驗，模型 C）：`python -m scripts.fetch_mathwriting` → `python -m scripts.prepare_mathwriting`（輸出 `data/mathwriting/`，與 `data/processed` 同格式）→ `configs/model_c_mwpt.yaml` 預訓練 → `configs/model_c_mwft.yaml` 在 CROHME 微調。
 - 【TBD】公平比較的訓練預算：A–C 相同 epoch 數，或相同 GPU 時數。
 
 ## 評估【凍結】（唯一實作：`src/eval/metrics.py`）

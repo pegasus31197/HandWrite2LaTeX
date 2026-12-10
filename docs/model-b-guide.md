@@ -105,6 +105,7 @@ def generate_with_attention(self, img, img_mask, max_len=200) -> tuple[list[str]
 def encode(self, img, img_mask) -> tuple[Tensor, Tensor]:
     """回傳 memory (B, S, 684) 與 memory_mask (B, S)，S = h·w，True = padding。"""
 
+
 def next_token_logprobs(self, prefix, memory, memory_mask) -> Tensor:
     """prefix (N, t)，以 <sos> 開頭 → (N, V) 的 log-prob（log_softmax）。
     <pad>、<sos>、<unk> 設為 -inf（比照 model_c.py 的 _NEVER_GENERATED）。"""
@@ -194,6 +195,7 @@ A、B、C 的 `generate(beam_size > 1)` 都會呼叫這份共用實作。
 
 規格見 `CLAUDE.md`「評估」，該段【凍結】：test 不剔除任何樣本，分母固定 986；預測和標註都經過 `normalize` → `tokenize` 再比較。指標一律呼叫 `src/eval/metrics.py`，**不可自己重算**。
 
+- 已經有一個 greedy 的快速版：`python -m src.train.score_checkpoint --checkpoint <best.pt> --split test`（林玄晉寫的，輸出同格式的 tsv，並依長度分組）。正式的評估腳本要補上 beam search、推論時間和 score 指令，可以參考或重用它。
 - 位置：`src/eval/evaluate.py`（可以 import torch；`metrics.py` 本身是純 Python、凍結）。
 - 分兩段，模型 D 才能共用：
   1. **predict**（A–C）：`python -m src.eval.evaluate predict --config configs/model_c.yaml --checkpoint <best.pt> --split test --beam 5 --out results/c_test_beam5.tsv`，輸出每筆 `id\tref\tpred`。模型由 `src/train/registry.py` 的 `build_model` 建立，checkpoint 用 `torch.load(weights_only=True)` 讀 `["model"]`。
