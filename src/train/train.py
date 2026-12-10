@@ -27,6 +27,14 @@
   重複的式子，val 約 45% 的標註在 train 出現過，整體 val 會高估對新式子的能力；
   ``unseen_*`` 只供參考，不影響挑 best。
 
+正則化選項（預設關閉，與先前的訓練結果完全相同）：
+
+- ``label_smoothing``：cross entropy 的 label smoothing（例如 0.1）。
+- ``decay_norm_bias_embedding: false``：LayerNorm / BatchNorm 的參數、bias 與 embedding 不做
+  weight decay，只有 conv / linear 的權重做（``weight_decay`` 要調大時用，例如 0.05）。
+- ``ema_decay``（例如 0.999）：另外維護權重的指數移動平均（``src/train/ema.py``）。val 與挑 best
+  都用平均後的權重，best 檔的 ``model`` 就是平均後的權重；``last.pt`` 另存 ``ema``。
+
 預訓練 → 微調：
 
 - ``data.val_root``：val 改從另一個資料夾讀（例如用 MathWriting 預訓練時，仍用 CROHME val 監控）。
@@ -53,9 +61,18 @@ from src.data.dataset import CrohmeDataset, collate
 from src.data.vocab import PAD_ID, Vocab
 from src.eval.metrics import compute_metrics
 from src.train import checkpoint
+from src.train.ema import EMA
 from src.train.registry import build_model
 
-__all__ = ["DATA_DEFAULTS", "TRAIN_DEFAULTS", "evaluate", "load_config", "lr_factor", "train"]
+__all__ = [
+    "DATA_DEFAULTS",
+    "TRAIN_DEFAULTS",
+    "evaluate",
+    "load_config",
+    "lr_factor",
+    "param_groups",
+    "train",
+]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -71,6 +88,8 @@ TRAIN_DEFAULTS: dict[str, Any] = {
     "min_lr_ratio": 0.01,
     "grad_clip": 1.0,
     "label_smoothing": 0.0,
+    "decay_norm_bias_embedding": True,  # False：norm、bias、embedding 不做 weight decay
+    "ema_decay": None,  # 例如 0.999：val 與 best 檔改用權重的指數移動平均
     "amp": True,
     "augment": True,
     "log_every": 50,
@@ -103,6 +122,20 @@ def lr_factor(step: int, warmup: int, total: int, min_ratio: float) -> float:
         return (step + 1) / warmup
     progress = min(1.0, (step - warmup) / max(1, total - warmup))
     return min_ratio + (1 - min_ratio) * 0.5 * (1 + math.cos(math.pi * progress))
+
+
+def param_groups(model: nn.Module, weight_decay: float) -> list[dict[str, Any]]:
+    """AdamW 的參數分組：只有維度 ≥ 2 的權重（conv、linear）做 weight decay；
+    LayerNorm / BatchNorm 的參數、bias（都是 1 維）與 ``nn.Embedding`` 的權重不做。"""
+    embedding = {id(m.weight) for m in model.modules() if isinstance(m, nn.Embedding)}
+    decay: list[nn.Parameter] = []
+    no_decay: list[nn.Parameter] = []
+    for p in model.parameters():
+        (no_decay if p.ndim <= 1 or id(p) in embedding else decay).append(p)
+    return [
+        {"params": decay, "weight_decay": weight_decay},
+        {"params": no_decay, "weight_decay": 0.0},
+    ]
 
 
 def _autocast(device: torch.device, enabled: bool) -> torch.autocast:
@@ -224,9 +257,11 @@ def train(
     )
 
     model = build_model(cfg["model"], vocab).to(dev)
-    optimizer = torch.optim.AdamW(
-        model.parameters(), lr=tcfg["lr"], weight_decay=tcfg["weight_decay"]
-    )
+    if tcfg["decay_norm_bias_embedding"]:
+        params: Any = model.parameters()
+    else:
+        params = param_groups(model, tcfg["weight_decay"])
+    optimizer = torch.optim.AdamW(params, lr=tcfg["lr"], weight_decay=tcfg["weight_decay"])
     total_steps = int(tcfg["epochs"]) * len(train_loader)
     scheduler = torch.optim.lr_scheduler.LambdaLR(
         optimizer,
@@ -237,8 +272,15 @@ def train(
     start_epoch, step, best = 0, 0, None
     if tcfg["init_from"] and not resume:
         init = checkpoint.load(tcfg["init_from"])
-        model.load_state_dict(init["model"])
-        print(f"從 {tcfg['init_from']}（epoch {init.get('epoch')}）載入模型權重", flush=True)
+        # last.pt 有 EMA 時用平均後的權重（與那次訓練的 val、best 檔一致）
+        key = "ema" if init.get("ema") is not None else "model"
+        model.load_state_dict(init[key])
+        print(
+            f"從 {tcfg['init_from']}（epoch {init.get('epoch')}）載入模型權重"
+            + ("（EMA）" if key == "ema" else ""),
+            flush=True,
+        )
+    ema = EMA(model, float(tcfg["ema_decay"])) if tcfg["ema_decay"] else None
     if resume:
         state = checkpoint.load(last_path)
         if state["config"]["model"] != cfg["model"]:
@@ -249,6 +291,12 @@ def train(
         if state["scaler"]:  # CPU 上存的是空 dict（沒有用 AMP）
             scaler.load_state_dict(state["scaler"])
         start_epoch, step, best = state["epoch"], state["step"], state["best"]
+        if ema is not None:
+            if state.get("ema") is None:
+                print("！last.pt 沒有 EMA 權重，EMA 從目前的權重開始", flush=True)
+                ema = EMA(model, float(tcfg["ema_decay"]))
+            else:
+                ema.load_state_dict(state["ema"])
         checkpoint.restore_rng(state["rng"])
         print(f"從 epoch {start_epoch}（step {step}）續訓；目前最佳：{best}", flush=True)
 
@@ -290,6 +338,8 @@ def train(
             scaler.step(optimizer)
             scaler.update()
             scheduler.step()
+            if ema is not None:
+                ema.update(model, step)
             step += 1
             loss_sum += loss.item()
             loss_n += 1
@@ -318,7 +368,7 @@ def train(
         if (epoch + 1) % tcfg["val_every"] == 0 or epoch + 1 == tcfg["epochs"]:
             t1 = time.perf_counter()
             metrics = evaluate(
-                model,
+                ema.module if ema is not None else model,
                 val_loader,
                 dev,
                 amp=use_amp,
@@ -335,7 +385,7 @@ def train(
                 )
                 checkpoint.save(
                     {
-                        "model": model.state_dict(),
+                        "model": (ema.module if ema is not None else model).state_dict(),
                         "config": cfg,
                         "epoch": epoch + 1,
                         "val": metrics,
@@ -358,6 +408,7 @@ def train(
                 "best": best,
                 "rng": checkpoint.capture_rng(),
                 "config": cfg,
+                **({"ema": ema.state_dict()} if ema is not None else {}),
             },
             last_path,
         )

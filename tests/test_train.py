@@ -100,6 +100,18 @@ def test_mathwriting_configs_share_model():
     assert pre["data"]["val_root"] == base["data"]["root"]
     assert ft["train"]["init_from"] == "runs/c_mwpt/last.pt"
     assert ft["data"]["root"] == base["data"]["root"]
+    # 正則化組合：只差 train 區段的四個鍵與 data.name
+    reg = load_config("configs/model_c_mwft_reg.yaml")
+    assert reg["model"] == ft["model"]
+    changed = {k for k in reg["train"] if reg["train"][k] != ft["train"][k]}
+    assert changed == {
+        "label_smoothing",
+        "weight_decay",
+        "decay_norm_bias_embedding",
+        "ema_decay",
+    }
+    assert reg["data"]["root"] == ft["data"]["root"]
+    assert reg["data"]["name"] != ft["data"]["name"]
 
 
 def test_build_model_unknown():
@@ -281,3 +293,119 @@ def test_init_from_and_val_root(processed, tmp_path):
     }
     for name in names:
         assert torch.equal(init[name], last[name]), name
+
+
+def test_param_groups_skip_norm_bias_embedding():
+    from torch import nn
+
+    from src.data.vocab import Vocab
+    from src.train.train import param_groups
+
+    model = build_model(SMALL_MODEL, Vocab.from_file("vocab.txt"))
+    decay, no_decay = param_groups(model, 0.05)
+    assert decay["weight_decay"] == 0.05 and no_decay["weight_decay"] == 0.0
+    ids = [id(p) for p in decay["params"] + no_decay["params"]]
+    assert sorted(ids) == sorted(id(p) for p in model.parameters())  # 每個參數剛好一組
+    no_decay_ids = {id(p) for p in no_decay["params"]}
+    for m in model.modules():
+        if isinstance(m, (nn.LayerNorm, nn.BatchNorm2d, nn.Embedding)):
+            assert all(id(p) in no_decay_ids for p in m.parameters(recurse=False)), m
+        if isinstance(m, (nn.Linear, nn.Conv2d)):
+            assert id(m.weight) not in no_decay_ids, m
+            if m.bias is not None:
+                assert id(m.bias) in no_decay_ids, m
+
+
+def test_ema_update():
+    from torch import nn
+
+    from src.train.ema import EMA
+
+    model = nn.Sequential(nn.Linear(2, 2), nn.BatchNorm1d(2))
+    ema = EMA(model, 0.9)
+    assert ema.current_decay(0) == 0.1 and ema.current_decay(10**6) == 0.9
+    before = {k: v.clone() for k, v in ema.state_dict().items()}
+    with torch.no_grad():
+        for p in model.parameters():
+            p.add_(1.0)
+    model(torch.randn(4, 2))  # 更新 BatchNorm 的 running stats 與 num_batches_tracked
+    ema.update(model, 10**6)
+    for k, v in ema.state_dict().items():
+        m = model.state_dict()[k]
+        if v.is_floating_point():
+            assert torch.allclose(v, 0.9 * before[k] + 0.1 * m), k
+        else:
+            assert torch.equal(v, m), k
+    assert all(not p.requires_grad for p in ema.module.parameters())
+    with pytest.raises(ValueError):
+        EMA(model, 1.0)
+
+
+def test_train_with_ema_resume_and_init_from(processed, tmp_path):
+    reg = {
+        "ema_decay": 0.9,
+        "decay_norm_bias_embedding": False,
+        "weight_decay": 0.05,
+        "label_smoothing": 0.1,
+    }
+    config = write_config(tmp_path / "c.yaml", processed, **reg)
+
+    # 中斷後續訓，model 與 EMA 權重都要與一次跑完完全相同
+    full, split = tmp_path / "full", tmp_path / "split"
+    train(config, full, device="cpu")
+    train(config, split, device="cpu", stop_after=2)
+    train(config, split, device="cpu", resume=True)
+    a, b = checkpoint.load(full / "last.pt"), checkpoint.load(split / "last.pt")
+    for key in ("model", "ema"):
+        for k, v in a[key].items():
+            assert torch.equal(v, b[key][k]), (key, k)
+    assert len(a["optimizer"]["param_groups"]) == 2
+    assert any(not torch.equal(v, a["model"][k]) for k, v in a["ema"].items())
+
+    # 只跑 1 個 epoch：best 檔（epoch 1）的 model 就是 last.pt 的 EMA 權重
+    one = tmp_path / "one"
+    result = train(config, one, device="cpu", epochs=1)
+    best = checkpoint.load(one / result["best"]["file"])
+    last = checkpoint.load(one / "last.pt")
+    assert set(best) == {"format", "model", "config", "epoch", "val"}
+    for k, v in last["ema"].items():
+        assert torch.equal(v, best["model"][k]), k
+
+    # init_from 遇到有 EMA 的 last.pt 時載入 EMA 權重（lr = 0，參數不會動）
+    ft = write_config(
+        tmp_path / "ft.yaml",
+        processed,
+        epochs=1,
+        lr=0.0,
+        weight_decay=0.0,
+        init_from=str(one / "last.pt"),
+    )
+    train(ft, tmp_path / "ft", device="cpu")
+    after = checkpoint.load(tmp_path / "ft" / "last.pt")
+    assert "ema" not in after
+    from src.data.vocab import Vocab
+
+    model = build_model(SMALL_MODEL, Vocab.from_file("vocab.txt"))
+    for name, _ in model.named_parameters():
+        assert torch.equal(after["model"][name], last["ema"][name]), name
+
+
+def test_score_checkpoint_ema_and_other_data_root(processed, tmp_path):
+    """last.pt 有 EMA 時用 EMA 權重；在別的資料夾（開發集）評分時，unseen 仍以訓練資料為準。"""
+    from src.train.score_checkpoint import score_checkpoint
+
+    config = write_config(tmp_path / "c.yaml", processed, epochs=1, ema_decay=0.9)
+    train(config, tmp_path / "run", device="cpu")
+    dev = tmp_path / "crohme_dev"  # 只有 val、沒有 train.tsv，與開發集相同
+    dev.mkdir()
+    (dev / "val.tsv").write_text((processed / "test.tsv").read_text("utf-8"), "utf-8")
+    (dev / "val_ink.jsonl.gz").write_bytes((processed / "test_ink.jsonl.gz").read_bytes())
+    (dev / "val").mkdir()
+    for png in (processed / "test").glob("*.png"):
+        (dev / "val" / png.name).write_bytes(png.read_bytes())
+
+    last = tmp_path / "run" / "last.pt"
+    r = score_checkpoint(last, split="val", data_root=dev, device="cpu", num_workers=0, max_len=10)
+    assert r["weights"] == "ema" and r["n"] == 1
+    assert r["unseen_ref"] == str(processed / "train.tsv") and r["unseen"]["n"] == 1
+    assert r["tsv"] == str(tmp_path / "run" / "last_crohme_dev_val_greedy.tsv")

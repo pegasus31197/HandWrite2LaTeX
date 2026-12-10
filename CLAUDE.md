@@ -35,6 +35,11 @@ NCUE 深度學習期末專題，4 人。
      - normalizedLabel 含有 `...` 或 `\cdot\cdot\cdot`
   - 參考數字（以 WAP 版 CROHME 標註估計的 vocab；與凍結的 vocab.txt token 集合相同）：train 通過第 1 步 112,203 筆，第 2 步剔除 9,854 筆，剩 102,349 筆。
   - 不使用 HF `deepcopy/MathWriting-human`：它的 `latex` 欄就是 normalizedLabel，影像是已加過擾動的 JPEG。
+- 開發集（12/10 加入）：CROHME 2016 test（1,147 筆）+ CROHME 2019 test（1,199 筆），取自同一個 Zenodo 套件的 `INKML/val/CROHME2016_test/`、`INKML/test/CROHME2019_test/`。只用來比較設定（超參數、訓練方式），不進訓練；主表的 test 仍是 CROHME 2014 test。
+  - 原因：CROHME val 只有 442 筆、約 45% 的標註在 train 出現過；開發集是新的書寫者與式子（標註出現在 train 的只有 0.9%），合計 2,346 筆，ExpRate 的 95% 信賴區間約 ±2 pp（val 未見過的式子 245 筆約 ±6 pp）。
+  - 處理規則與 CROHME 2014 test 相同（不套修正表、不剔除）；實測 0 筆不合法、0 OOV、最長 108 token。
+  - 產生方式：`python -m scripts.fetch_crohme_dev` → `python -m scripts.prepare_crohme_dev`，輸出 `data/crohme_dev/`（與 `data/processed` 同格式，split 名稱為 `val`）。
+  - 每個 epoch 用開發集挑 best（`data.val_root: data/crohme_dev`）【TBD】：要 A–C 一致，待組內決定；在此之前挑 best 仍用 CROHME val。
 - 長度：train / val 樣本的 token 數 > 199（加上 `<eos>` 超過 `max_len`）時剔除；CROHME train 實測 0 筆（最長 96）。test 一律不剔除（見「評估」）。
 - 渲染（唯一實作：`src/data/render.py`）：InkML → 灰階 PNG，黑底白字（0 = 背景），筆畫寬 3 px，等比例縮放至高 ≤128、寬 ≤1024，四周 padding 8 px。
   - 固定高度：筆跡內容縮放到高 100 px；太寬時改以內容寬 1008 px 為上限。未增強時影像高 116。
@@ -128,8 +133,9 @@ class Recognizer(nn.Module):
   - checkpoint 只含 tensor 與基本型別，可用 `torch.load(weights_only=True)` 載入；best 檔只有 `model`（state_dict）、`config`、`epoch`、`val`。
   - val 另外記錄 `unseen_*`：只算標註沒出現在這次 train 的樣本（CROHME val 約 45% 的標註在 train 出現過，整體 val 會高估）。只供參考，不影響挑 best。
   - 預訓練 → 微調：`train.init_from`（先載入另一個 checkpoint 的權重）、`data.val_root`（val 從另一個資料夾讀）。
-  - 快速評分：`python -m src.train.score_checkpoint --checkpoint <pt> --split test`（greedy；輸出 `id\tref\tpred` 的 tsv、依長度分組與 unseen 指標）。
-- MathWriting 預訓練（實驗，模型 C）：`python -m scripts.fetch_mathwriting` → `python -m scripts.prepare_mathwriting`（輸出 `data/mathwriting/`，與 `data/processed` 同格式）→ `configs/model_c_mwpt.yaml` 預訓練 → `configs/model_c_mwft.yaml` 在 CROHME 微調。
+  - 快速評分：`python -m src.train.score_checkpoint --checkpoint <pt> --split test`（greedy；輸出 `id\tref\tpred` 的 tsv、依長度分組與 unseen 指標）。開發集：`--data data/crohme_dev --split val`。
+  - 正則化選項（預設關閉）：`train.label_smoothing`、`train.decay_norm_bias_embedding: false`（norm、bias、embedding 不做 weight decay）、`train.ema_decay`（val、best 檔用權重的指數移動平均；`last.pt` 另存 `ema`）。
+- MathWriting 預訓練（實驗，模型 C）：`python -m scripts.fetch_mathwriting` → `python -m scripts.prepare_mathwriting`（輸出 `data/mathwriting/`，與 `data/processed` 同格式）→ `configs/model_c_mwpt.yaml` 預訓練 → `configs/model_c_mwft.yaml` 在 CROHME 微調；`configs/model_c_mwft_reg.yaml` 是同樣的微調加上正則化組合（label smoothing 0.1、weight decay 0.05、EMA 0.999），用開發集比較。
 - 【TBD】公平比較的訓練預算：A–C 相同 epoch 數，或相同 GPU 時數。
 
 ## 評估【凍結】（唯一實作：`src/eval/metrics.py`）

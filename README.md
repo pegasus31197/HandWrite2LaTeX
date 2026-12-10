@@ -50,6 +50,16 @@ python -m scripts.inventory_labels path/to/crohme/train path/to/crohme/test
 python -m scripts.prepare_crohme --train data/raw/crohme2014/train --test data/raw/crohme2014/test
 ```
 
+下載並產生開發集 `data/crohme_dev/`（CROHME 2016 + 2019 test，共 2,346 筆；只用來比較設定，不進訓練；下載約 30 秒、轉換約 20 秒）：
+
+```bash
+python -m scripts.fetch_crohme_dev
+```
+
+```bash
+python -m scripts.prepare_crohme_dev
+```
+
 從 `data/processed/train.tsv` 產生 `vocab.txt`（已凍結，repo 內已有；已存在時要加 `--force`）：
 
 ```bash
@@ -82,6 +92,18 @@ python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
 python -m src.train.score_checkpoint --checkpoint runs/c_crohme/c_crohme_ep171_exp76.47.pt
 ```
 
+比較不同設定時用開發集（不要用 test 調參）：
+
+```bash
+python -m src.train.score_checkpoint --checkpoint runs/c_crohme/last.pt --data data/crohme_dev --split val
+```
+
+正則化選項（設定檔的 `train` 區段，預設全部關閉）：
+
+- `label_smoothing: 0.1`
+- `weight_decay: 0.05` 搭配 `decay_norm_bias_embedding: false`：LayerNorm / BatchNorm、bias、embedding 不做 weight decay。
+- `ema_decay: 0.999`：val 與 best 檔改用權重的指數移動平均；`last.pt` 另存 `ema`，`score_checkpoint` 與 `init_from` 遇到時會改用它。
+
 ### MathWriting 預訓練（模型 C 的實驗）
 
 下載 MathWriting 官方資料集（2.9 GB，中斷可續傳；不用解壓）：
@@ -104,6 +126,12 @@ python -m src.train.train --config configs/model_c_mwpt.yaml --out runs/c_mwpt
 
 ```bash
 python -m src.train.train --config configs/model_c_mwft.yaml --out runs/c_mwft
+```
+
+同樣的微調加上正則化組合（與上一行比較）：
+
+```bash
+python -m src.train.train --config configs/model_c_mwft_reg.yaml --out runs/c_mwft_reg
 ```
 
 Windows 上每個 DataLoader worker 會各複製一份約 500 MB 的筆跡資料（4 個 worker 共約 2.5 GB 記憶體）。
