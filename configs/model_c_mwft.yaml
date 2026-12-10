@@ -23,4 +23,4 @@ train:
 
 data:
   root: data/processed
-  name: crohme-mwpt    # best 檔名：c_crohme-mwpt_ep{N}_exp{val}.pt，與只用 CROHME 的區分
+  name: crohme-mwft    # best 檔名：c_crohme-mwft_ep{N}_exp{val}.pt，與只用 CROHME 的區分
