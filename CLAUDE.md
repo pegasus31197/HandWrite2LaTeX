@@ -119,6 +119,9 @@ class Recognizer(nn.Module):
   - `tgt_in`：`(B, T)`、int64，以 `<sos>` 開頭、`<pad>` 補齊。
   - `forward` 回傳 `(B, T, V)`；V 由各模型自訂：A–C 為 `len(vocab.txt)`，D 可沿用 TrOCR tokenizer 或改用 vocab.txt（由 D 的負責人用實驗決定）。
   - `generate` 回傳 B 個字串，token 以單一空白串接，不含特殊 token；`beam_size=1` 即 greedy。
+- A–C 共用 beam search：`src/models/beam_search.py` 的 `beam_search(model, img, img_mask, beam_size, max_len)`，`generate(beam_size > 1)` 一律呼叫它。
+  - 只用單步介面：`encode(img, img_mask) -> (memory (B, S, D), memory_mask (B, S))`、`next_token_logprobs(prefix (N, t), memory, memory_mask) -> (N, V)` log-prob（`prefix` 以 `<sos>` 開頭；`<pad> <sos> <unk>` 為 -inf）、`vocab`。
+  - 分數 = log-prob 總和 ÷ 產生的 token 數（含 `<eos>`）。`<eos>` 只收當步排名前 `beam_size` 的候選；最好的已完成分數 ≥ 未完成候選目前的最高平均分數，或到 `max_len` 時停（同 HF transformers，`early_stopping=False`）。
   - 模型 D 例外：`img` 由自己的 processor 產生（`(B, 3, 384, 384)`），`img_mask` 可忽略。
 - decoder 的內部超參數由各負責人自行決定，寫在 `configs/model_{a,b,c,d}.yaml`。
 

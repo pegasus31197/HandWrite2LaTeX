@@ -12,9 +12,9 @@
    初始化，再乘 sqrt(256) = 16 會讓 token 佔滿 residual stream（初始化時 cross-attention 的
    影像訊號只佔約 2%），decoder 會先學成只看前文的語言模型，很久才開始看影像。
 
-推論：``generate`` 目前只做 greedy（``beam_size=1``）；beam search 由 A–C 共用的實作提供（12/14），
-它會用 ``encode`` + ``next_token_logprobs`` 這組單步介面。每一步都重算整段前綴，
-序列最長 200 個 token，3 層 decoder，成本可以接受，也不用維護 KV cache。
+推論：``generate(beam_size=1)`` 是 batch 版的 greedy；``beam_size > 1`` 交給 A–C 共用的
+``src/models/beam_search.py``，它只用 ``encode`` + ``next_token_logprobs`` 這組單步介面。
+每一步都重算整段前綴，序列最長 200 個 token，3 層 decoder，成本可以接受，也不用維護 KV cache。
 """
 
 import math
@@ -26,6 +26,7 @@ from torch import Tensor, nn
 
 from src.data.vocab import EOS_ID, PAD_ID, SOS_ID, UNK_ID, Vocab
 from src.models.base import Recognizer
+from src.models.beam_search import beam_search
 from src.models.encoder import DenseNetEncoder
 
 __all__ = ["TransformerRecognizer", "sine_encoding_1d", "sine_encoding_2d"]
@@ -167,11 +168,14 @@ class TransformerRecognizer(Recognizer):
     def generate(
         self, img: Tensor, img_mask: Tensor, beam_size: int = 5, max_len: int = 200
     ) -> list[str]:
-        """推論（呼叫前請先 ``model.eval()``）。目前只支援 ``beam_size=1``（greedy）。"""
+        """推論（呼叫前請先 ``model.eval()``）。
+
+        ``beam_size=1`` 為 batch 版 greedy，``beam_size > 1`` 用 A–C 共用的 beam search。
+        """
+        if beam_size > 1:
+            return beam_search(self, img, img_mask, beam_size=beam_size, max_len=max_len)
         if beam_size != 1:
-            raise NotImplementedError(
-                "模型 C 的 beam search 會改用 A–C 共用的實作（12/14）；目前請用 beam_size=1"
-            )
+            raise ValueError(f"beam_size 須 ≥ 1，收到 {beam_size}")
         memory, memory_mask = self.encode(img, img_mask)
         b = img.shape[0]
         seq = torch.full((b, 1), SOS_ID, dtype=torch.long, device=img.device)
