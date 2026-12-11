@@ -139,8 +139,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--beam",
         type=int,
-        default=1,
-        help="beam size（模型 C 等 A–C 共用的 beam search，目前只能 1）",
+        default=5,
+        help="beam size（A–C 共用的 beam search；1 = greedy，較快）",
     )
     parser.add_argument("--threads", type=int, default=4, help="torch CPU 執行緒數")
     parser.add_argument("--host", default="127.0.0.1")
@@ -161,7 +161,7 @@ def main(argv: list[str] | None = None) -> None:
     print("預熱中…", flush=True)
     try:
         _warm_up(recognizer, args.beam)
-    except NotImplementedError as e:
+    except (NotImplementedError, ValueError) as e:
         parser.error(str(e))
 
     app = create_app(recognizer, name=name, beam_size=args.beam, demo=args.stub)

@@ -65,6 +65,8 @@ python -m scripts.build_vocab --input data/processed/train.tsv --output vocab.tx
 python -m src.demo.board --checkpoint path/to/model_c.pt
 ```
 
+預設用 beam search（`--beam 5`，與主表相同）；要更快可以加 `--beam 1`（greedy）。
+
 模型還沒訓練好時，可以用示範模式先測 UI（不跑模型，輪流回傳示範結果，結果頁會標示「結果是假的」）：
 
 ```bash
