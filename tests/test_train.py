@@ -235,6 +235,8 @@ def test_score_checkpoint_on_test_split(processed, tmp_path):
     args = ["--checkpoint", str(best), "--device", "cpu", "--num-workers", "0", "--max-len", "10"]
     assert score_main([*args, "--split", "val", "--out", str(tmp_path / "v.tsv")]) == 0
     assert (tmp_path / "v.tsv").exists()
+    r5 = score_checkpoint(best, split="test", device="cpu", num_workers=0, max_len=10, beam_size=3)
+    assert r5["tsv"].endswith(f"{best.stem}_test_beam3.tsv") and r5["n"] == 1
 
 
 def test_evaluate_unseen_subset(processed):

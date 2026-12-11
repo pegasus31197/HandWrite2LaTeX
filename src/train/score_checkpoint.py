@@ -1,6 +1,7 @@
-"""用訓練好的 checkpoint 在某個 split 上跑 greedy，算凍結的評估指標（A–C 共用）。
+"""用訓練好的 checkpoint 在某個 split 上推論，算凍結的評估指標（A–C 共用）。
 
     python -m src.train.score_checkpoint --checkpoint runs/c_crohme/c_crohme_ep171_exp76.47.pt
+    python -m src.train.score_checkpoint --checkpoint ... --beam 5   # 共用 beam search
 
 - 讀 best 檔（或 ``last.pt``）裡的 ``model`` 與 ``config``，用 ``src/train/registry.py`` 建模型；
   ``last.pt`` 有 ``ema`` 時改用 EMA 權重（與訓練時的 val、best 檔一致）。
@@ -10,7 +11,8 @@
 - 指標一律由 ``src/eval/metrics.py`` 計算；另依標註長度分組列出 ExpRate，方便寫報告。
 - 輸出 ``id\\tref\\tpred`` 的 tsv（預設放在 checkpoint 旁邊），之後的評估腳本可以直接打分數。
 
-這是 greedy 的快速版本；beam search、CPU 推論時間由之後的評估腳本負責。
+- 預設 greedy（``--beam 1``）；``--beam 5`` 用 ``src/models/beam_search.py``，tsv 檔名的
+  ``greedy`` 換成 ``beam5``。CPU 推論時間（i5-10210U、batch 1）由之後的評估腳本負責。
 """
 
 import argparse
@@ -51,6 +53,7 @@ def score_checkpoint(
     max_len: int = 200,
     out_tsv: str | Path | None = None,
     num_workers: int = 2,
+    beam_size: int = 1,
 ) -> dict[str, Any]:
     """回傳 ``{"metrics", "by_length", "unseen", "unseen_ref", "n", "seconds", "tsv", "weights"}``。
 
@@ -85,7 +88,7 @@ def score_checkpoint(
         for batch in loader:
             img = batch["img"].to(dev)
             mask = batch["img_mask"].to(dev)
-            preds += model.generate(img, mask, beam_size=1, max_len=max_len)
+            preds += model.generate(img, mask, beam_size=beam_size, max_len=max_len)
             refs += batch["latex"]
             ids += batch["ids"]
     seconds = time.perf_counter() - start
@@ -113,7 +116,8 @@ def score_checkpoint(
     else:  # 換了資料夾（例如開發集）時檔名加上資料夾名稱，免得和原本的 val 互相覆蓋
         tag = "" if root.resolve() == cfg_root.resolve() else f"{root.name}_"
         stem = Path(checkpoint_path).stem
-        tsv = Path(checkpoint_path).with_name(f"{stem}_{tag}{split}_greedy.tsv")
+        mode = "greedy" if beam_size == 1 else f"beam{beam_size}"
+        tsv = Path(checkpoint_path).with_name(f"{stem}_{tag}{split}_{mode}.tsv")
     tsv.parent.mkdir(parents=True, exist_ok=True)
     with open(tsv, "w", encoding="utf-8", newline="\n") as f:
         for row in zip(ids, refs, preds, strict=True):
@@ -140,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
-    parser = argparse.ArgumentParser(description="checkpoint 在某個 split 上的 greedy 指標")
+    parser = argparse.ArgumentParser(description="checkpoint 在某個 split 上的評估指標")
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
     parser.add_argument("--data", help="覆寫 checkpoint 設定裡的 data.root")
@@ -149,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-len", type=int, default=200)
     parser.add_argument("--out", help="預測 tsv 的路徑（預設放在 checkpoint 旁邊）")
     parser.add_argument("--num-workers", type=int, default=2)
+    parser.add_argument("--beam", type=int, default=1, help="beam size（1 = greedy）")
     args = parser.parse_args(argv)
 
     r = score_checkpoint(
@@ -160,16 +165,19 @@ def main(argv: list[str] | None = None) -> int:
         max_len=args.max_len,
         out_tsv=args.out,
         num_workers=args.num_workers,
+        beam_size=args.beam,
     )
     m = r["metrics"]
     where = f"{args.data} 的 {args.split}" if args.data else args.split
     ema = "，EMA 權重" if r["weights"] == "ema" else ""
+    mode = "greedy" if args.beam == 1 else f"beam {args.beam}"
     print(
-        f"===== {Path(args.checkpoint).name}（epoch {r['epoch']}{ema}）在 {where} 上（greedy）====="
+        f"===== {Path(args.checkpoint).name}（epoch {r['epoch']}{ema}）在 {where} 上（{mode}）====="
     )
     print(
         f"筆數 {r['n']}｜ExpRate {_pct(m['exp_rate'])}｜≤1 {_pct(m['within_1'])}"
-        f"｜≤2 {_pct(m['within_2'])}｜SER {_pct(m['ser'])}｜{r['seconds']:.0f} s"
+        f"｜≤2 {_pct(m['within_2'])}｜SER {_pct(m['ser'])}"
+        f"｜{r['seconds']:.0f} s（每筆 {1000 * r['seconds'] / r['n']:.1f} ms）"
     )
     u = r["unseen"]
     if u and u["n"]:
