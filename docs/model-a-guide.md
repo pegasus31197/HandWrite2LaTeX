@@ -86,7 +86,7 @@ decoder 的超參數。建議先用下面這組基準設定，跑通後再調整
 A 唯一能看到影像的管道就是固定的 `c`。這是「無 attention」的本質，也是報告要比較的重點。
 
 ### 給共用 beam search 的單步介面（和模型 C 相同）
-A–C 共用的 beam search 已經完成（`src/models/beam_search.py`）。模型 A 要提供這兩個方法，格式和模型 C 完全一致：
+張立璿會寫一份 A–C 共用的 beam search（預計 12/14）。模型 A 也要提供這兩個方法，格式和模型 C 完全一致：
 
 ```python
 def encode(self, img, img_mask) -> tuple[Tensor, Tensor]:
@@ -100,7 +100,7 @@ def next_token_logprobs(self, prefix, memory, memory_mask) -> Tensor:
     每一步重新跑整段 prefix 即可（最長 200 個 token，GRU 很快），不需要快取 hidden state。"""
 ```
 
-`generate` 自己實作 greedy（`beam_size=1`，可以直接參考 `TransformerRecognizer.generate`）；`beam_size > 1` 時呼叫共用的 `beam_search(self, img, img_mask, beam_size=beam_size, max_len=max_len)`，跟模型 C 一樣。共用 beam search 只會用到 `encode`、`next_token_logprobs` 和 `self.vocab`。
+`generate` 先只做 greedy（`beam_size=1`），`beam_size > 1` 時拋 `NotImplementedError`，跟模型 C 一樣，等共用 beam search 完成後再接上。greedy 的寫法可以直接參考 `TransformerRecognizer.generate`。
 
 ### 檔案骨架
 
@@ -177,9 +177,9 @@ data:
 | `test_memory_padding_is_ignored` | 同一張圖右邊多補 padding（mask 標 True），logits 不變。用來驗證 masked pooling 寫對了 |
 | `test_next_token_logprobs` | 與 `forward` 最後一步的 log_softmax 一致；`<pad> <sos> <unk>` 是 -inf |
 | `test_generate_greedy_respects_max_len` | 輸出不超過 `max_len`，不含特殊 token |
-| `test_generate_beam` | `beam_size=3` 的輸出等於 `beam_search(model, ...)`、不超過 `max_len`；`beam_size=1` 的 `beam_search` 等於 greedy |
+| `test_beam_search_not_yet_available` | `beam_size=2` 拋 `NotImplementedError` |
 | `test_from_config` / `test_default_config_matches_yaml` | 從 `configs/model_a.yaml` 建得起來 |
-| `test_overfits_two_samples` | 兩張隨機圖、兩個不同標註，訓練約 150 步後 `generate`（greedy 與 `beam_size=5`）要完全答對（建議架構的原型實測 100 步全對）。**這是最重要的測試**：證明 encoder → decoder → loss → generate 整條管線是通的 |
+| `test_overfits_two_samples` | 兩張隨機圖、兩個不同標註，訓練約 150 步後 `generate` 要完全答對（建議架構的原型實測 100 步全對）。**這是最重要的測試**：證明 encoder → decoder → loss → generate 整條管線是通的 |
 
 `make_images` 這類 helper 和 overfit 測試可以直接從 `test_model_c.py` 複製過來改。
 

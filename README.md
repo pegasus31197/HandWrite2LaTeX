@@ -86,11 +86,10 @@ python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
 - 接上新模型：在 `src/train/registry.py` 的 `MODEL_BUILDERS` 加一行，設定檔寫 `model.name`。
 - 每個 epoch 的 val 另外印出 `unseen`：只算標註沒出現在 train 的 val 樣本，比整體 val 更接近 test。
 
-訓練完用 test 評分（預設 greedy，加 `--beam 5` 用共用 beam search；依長度分組，並輸出每筆預測的 tsv）：
+訓練完用 test 評分（greedy；依長度分組，並輸出每筆預測的 tsv）：
 
 ```bash
 python -m src.train.score_checkpoint --checkpoint runs/c_crohme/c_crohme_ep171_exp76.47.pt
-python -m src.train.score_checkpoint --checkpoint runs/c_crohme/c_crohme_ep171_exp76.47.pt --beam 5
 ```
 
 比較不同設定時用開發集（不要用 test 調參）：

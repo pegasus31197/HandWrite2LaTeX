@@ -119,9 +119,6 @@ class Recognizer(nn.Module):
   - `tgt_in`：`(B, T)`、int64，以 `<sos>` 開頭、`<pad>` 補齊。
   - `forward` 回傳 `(B, T, V)`；V 由各模型自訂：A–C 為 `len(vocab.txt)`，D 可沿用 TrOCR tokenizer 或改用 vocab.txt（由 D 的負責人用實驗決定）。
   - `generate` 回傳 B 個字串，token 以單一空白串接，不含特殊 token；`beam_size=1` 即 greedy。
-- A–C 共用 beam search：`src/models/beam_search.py` 的 `beam_search(model, img, img_mask, beam_size, max_len)`，`generate(beam_size > 1)` 一律呼叫它。
-  - 只用單步介面：`encode(img, img_mask) -> (memory (B, S, D), memory_mask (B, S))`、`next_token_logprobs(prefix (N, t), memory, memory_mask) -> (N, V)` log-prob（`prefix` 以 `<sos>` 開頭；`<pad> <sos> <unk>` 為 -inf）、`vocab`。
-  - 分數 = log-prob 總和 ÷ 產生的 token 數（含 `<eos>`）。`<eos>` 只收當步排名前 `beam_size` 的候選；最好的已完成分數 ≥ 未完成候選目前的最高平均分數，或到 `max_len` 時停（同 HF transformers，`early_stopping=False`）。
   - 模型 D 例外：`img` 由自己的 processor 產生（`(B, 3, 384, 384)`），`img_mask` 可忽略。
 - decoder 的內部超參數由各負責人自行決定，寫在 `configs/model_{a,b,c,d}.yaml`。
 
@@ -136,7 +133,7 @@ class Recognizer(nn.Module):
   - checkpoint 只含 tensor 與基本型別，可用 `torch.load(weights_only=True)` 載入；best 檔只有 `model`（state_dict）、`config`、`epoch`、`val`。
   - val 另外記錄 `unseen_*`：只算標註沒出現在這次 train 的樣本（CROHME val 約 45% 的標註在 train 出現過，整體 val 會高估）。只供參考，不影響挑 best。
   - 預訓練 → 微調：`train.init_from`（先載入另一個 checkpoint 的權重）、`data.val_root`（val 從另一個資料夾讀）。
-  - 快速評分：`python -m src.train.score_checkpoint --checkpoint <pt> --split test`（預設 greedy，`--beam 5` 用共用 beam search；輸出 `id\tref\tpred` 的 tsv、依長度分組與 unseen 指標）。開發集：`--data data/crohme_dev --split val`。
+  - 快速評分：`python -m src.train.score_checkpoint --checkpoint <pt> --split test`（greedy；輸出 `id\tref\tpred` 的 tsv、依長度分組與 unseen 指標）。開發集：`--data data/crohme_dev --split val`。
   - 正則化選項（預設關閉）：`train.label_smoothing`、`train.decay_norm_bias_embedding: false`（norm、bias、embedding 不做 weight decay）、`train.ema_decay`（val、best 檔用權重的指數移動平均；`last.pt` 另存 `ema`）。
 - MathWriting 預訓練（實驗，模型 C）：`python -m scripts.fetch_mathwriting` → `python -m scripts.prepare_mathwriting`（輸出 `data/mathwriting/`，與 `data/processed` 同格式）→ `configs/model_c_mwpt.yaml` 預訓練 → `configs/model_c_mwft.yaml` 在 CROHME 微調；`configs/model_c_mwft_reg.yaml` 是同樣的微調加上正則化組合（label smoothing 0.1、weight decay 0.05、EMA 0.999），用開發集比較。
 - 【TBD】公平比較的訓練預算：A–C 相同 epoch 數，或相同 GPU 時數。
