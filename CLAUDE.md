@@ -136,7 +136,7 @@ class Recognizer(nn.Module):
   - 快速評分：`python -m src.train.score_checkpoint --checkpoint <pt> --split test`（greedy；輸出 `id\tref\tpred` 的 tsv、依長度分組與 unseen 指標）。開發集：`--data data/crohme_dev --split val`。
   - 正則化選項（預設關閉）：`train.label_smoothing`、`train.decay_norm_bias_embedding: false`（norm、bias、embedding 不做 weight decay）、`train.ema_decay`（val、best 檔用權重的指數移動平均；`last.pt` 另存 `ema`）。
 - MathWriting 預訓練（實驗，模型 C）：`python -m scripts.fetch_mathwriting` → `python -m scripts.prepare_mathwriting`（輸出 `data/mathwriting/`，與 `data/processed` 同格式）→ `configs/model_c_mwpt.yaml` 預訓練 → `configs/model_c_mwft.yaml` 在 CROHME 微調；`configs/model_c_mwft_reg.yaml` 是同樣的微調加上正則化組合（label smoothing 0.1、weight decay 0.05、EMA 0.999），用開發集比較。
-- 【TBD】公平比較的訓練預算：A–C 相同 epoch 數，或相同 GPU 時數。
+- 公平比較的訓練預算（12/13 決定）：A–C 一律 200 個 epoch（相同 epoch 數，不用相同 GPU 時數：同設定下 Colab T4 每步約為 RTX 5070 的 2.7 倍時間）；各自以 val ExpRate 挑 best。
 
 ## 評估【凍結】（唯一實作：`src/eval/metrics.py`）
 - 流程：預測與標註都先 normalize（`strict=False`），再 tokenize，再比較；模型 D 的輸出也走同一流程。

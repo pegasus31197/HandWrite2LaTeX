@@ -9,7 +9,7 @@
 1. 先讀 `CLAUDE.md`（全組規格）、本檔、`src/models/base.py`、`src/models/model_c.py`、`tests/test_model_c.py`、`src/train/registry.py`。模型 B 的寫法請盡量比照模型 C。
 2. 回覆使用繁體中文；程式碼、變數、技術名詞用英文。
 3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請張立璿聯絡林玄晉，不要自己改。
-4. 不要自己假設規格裡標【TBD】的項目（例如訓練預算），遇到時先提醒。
+4. 不要自己假設規格裡標【TBD】的項目（例如用開發集挑 best），遇到時先提醒。
 5. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
 6. import 一律從 repo 根目錄寫（`from src.models.encoder import DenseNetEncoder`），腳本用 `python -m ...` 執行；專案不打包成 package。
 7. 一個 PR 只做一件事：模型 B、beam search、評估腳本各開一條 branch、各一個 PR。
@@ -132,7 +132,7 @@ model:
   dropout: 0.3
 
 train:
-  epochs: 200          # 【TBD】A–C 的訓練預算尚未決定，先和 C 相同
+  epochs: 200          # A–C 一律 200 個 epoch（CLAUDE.md「訓練」，12/13 決定）
   batch_size: 16       # 暫定，先和 C 相同
   lr: 3.0e-4
   weight_decay: 1.0e-4

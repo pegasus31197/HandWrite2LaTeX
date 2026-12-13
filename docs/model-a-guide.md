@@ -9,7 +9,7 @@
 2. 回覆使用繁體中文；程式碼、變數、技術名詞用英文。
 3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/`、`src/models/base.py`、`src/models/encoder.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請黃茂駿聯絡林玄晉，不要自己改。
 4. 只需要新增或修改這 4 個檔案：`src/models/model_a.py`（新增）、`tests/test_model_a.py`（新增）、`configs/model_a.yaml`（新增）、`src/train/registry.py`（加一行）。
-5. 不要自己假設規格裡標【TBD】的項目（例如訓練預算），遇到時先提醒。
+5. 不要自己假設規格裡標【TBD】的項目（例如用開發集挑 best），遇到時先提醒。
 6. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
 7. import 一律從 repo 根目錄寫（`from src.models.encoder import DenseNetEncoder`），腳本用 `python -m ...` 執行；專案不打包成 package。
 
@@ -151,7 +151,7 @@ model:
   dropout: 0.3
 
 train:
-  epochs: 200          # 【TBD】A–C 的訓練預算尚未決定，先和 C 相同
+  epochs: 200          # A–C 一律 200 個 epoch（CLAUDE.md「訓練」，12/13 決定）
   batch_size: 16       # 暫定，先和 C 相同
   lr: 3.0e-4
   weight_decay: 1.0e-4
