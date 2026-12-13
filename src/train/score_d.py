@@ -7,6 +7,10 @@
     python -m src.train.score_d --checkpoint <pt> --time --device cpu
     python -m src.train.score_d --pretrained --time --limit 50   # 還沒訓練時先用預訓練權重量
 
+    # int8 dynamic quantization（只限 CPU；評分與量時間都可加）
+    python -m src.train.score_d --checkpoint <pt> --int8 --device cpu --beam 5
+    python -m src.train.score_d --checkpoint <pt> --int8 --device cpu --time
+
 ``score_checkpoint`` 透過 ``registry`` 建 A–C 的模型，D 的 checkpoint 格式不同，所以另外寫。
 """
 
@@ -26,7 +30,18 @@ from src.eval.metrics import compute_metrics
 from src.models.model_d import TrOCRRecognizer, collate_d, to_pixels
 from src.train.train_d import MODEL_DEFAULTS, load_recognizer
 
-__all__ = ["score", "time_generate"]
+__all__ = ["quantize_int8", "score", "time_generate"]
+
+
+def quantize_int8(model: TrOCRRecognizer) -> TrOCRRecognizer:
+    """把 encoder、decoder 的 ``nn.Linear`` 換成 int8 dynamic quantization（只能在 CPU 跑）。
+
+    權重存成 int8、activation 執行時才量化；不需要校正資料，也不必重新訓練。
+    """
+    model.model = torch.ao.quantization.quantize_dynamic(
+        model.model.cpu(), {torch.nn.Linear}, dtype=torch.qint8
+    )
+    return model.eval()
 
 
 def _loader(model: TrOCRRecognizer, root: Path, split: str, batch_size: int, limit: int | None):
@@ -132,9 +147,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help="預測 tsv 的路徑（預設放在 checkpoint 旁邊）")
     parser.add_argument("--time", action="store_true", help="量推論時間，不評分")
     parser.add_argument("--threads", type=int, default=4, help="CPU threads（規格為 4）")
+    parser.add_argument(
+        "--int8", action="store_true", help="int8 dynamic quantization（只限 --device cpu）"
+    )
     args = parser.parse_args(argv)
 
     dev = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    if args.int8 and dev.type != "cpu":
+        parser.error("--int8 只能用在 CPU：請加 --device cpu")
     if dev.type == "cpu":
         torch.set_num_threads(args.threads)
     if args.checkpoint:
@@ -144,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
         cfg = {**MODEL_DEFAULTS, "image_mode": args.image_mode}
         model = TrOCRRecognizer.from_config(cfg).to(dev).eval()
         name = "d_pretrained"
+    if args.int8:
+        model = quantize_int8(model)
+        name += "_int8"
     root = Path(args.data)
 
     if args.time:

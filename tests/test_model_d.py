@@ -166,6 +166,24 @@ def test_forward_and_generate_format():
             assert p == " ".join(tokenize(normalize(p)))
 
 
+def test_quantize_int8_keeps_outputs():
+    from src.train.score_d import quantize_int8
+
+    model = tiny_model().eval()
+    img = torch.randn(2, 3, IMAGE, IMAGE)
+    tgt_in = torch.full((2, 5), DECODER_START_ID)
+    with torch.no_grad():
+        ref = model(img, None, tgt_in)
+    q = quantize_int8(model)
+    assert not any(type(m) is torch.nn.Linear for m in q.model.modules())  # 全部換掉
+    with torch.no_grad():
+        out = q(img, None, tgt_in)
+    assert out.shape == ref.shape
+    assert (out - ref).abs().max().item() < 0.1 * ref.abs().max().item()  # 只有量化誤差
+    preds = q.generate(img, None, beam_size=2, max_len=10)
+    assert len(preds) == 2 and all(p == " ".join(tokenize(normalize(p))) for p in preds)
+
+
 def test_overfit_two_samples():
     model = tiny_model(dropout=0.0)
     tok = model.tokenizer
