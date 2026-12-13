@@ -411,3 +411,29 @@ def test_score_checkpoint_ema_and_other_data_root(processed, tmp_path):
     assert r["weights"] == "ema" and r["n"] == 1
     assert r["unseen_ref"] == str(processed / "train.tsv") and r["unseen"]["n"] == 1
     assert r["tsv"] == str(tmp_path / "run" / "last_crohme_dev_val_greedy.tsv")
+
+
+def test_time_inference(processed, tmp_path, capsys):
+    from src.train.time_inference import main as time_main
+    from src.train.time_inference import time_inference
+
+    cfg = write_config(tmp_path / "c.yaml", processed, epochs=1)
+    result = train(cfg, tmp_path / "run", device="cpu")
+    best = tmp_path / "run" / result["best"]["file"]
+    threads = torch.get_num_threads()
+    try:
+        r = time_inference(best, split="test", max_len=10, threads=2, warmup=3)
+        assert r["n"] == 1 and r["threads"] == 2
+        assert 0 < r["median_ms"] <= r["max_ms"] and r["mean_ms"] > 0
+        assert r["tsv"].endswith(f"{best.stem}_test_time_beam5.tsv")
+        rows = (tmp_path / "run" / f"{best.stem}_test_time_beam5.tsv").read_text("utf-8")
+        sample_id, n_tokens, ms = rows.splitlines()[0].split("\t")
+        assert sample_id == "e0" and 0 <= int(n_tokens) <= 10 and float(ms) > 0
+        out = tmp_path / "t.tsv"
+        args = ["--checkpoint", str(best), "--split", "train", "--beam", "1", "--limit", "2"]
+        assert time_main([*args, "--max-len", "10", "--threads", "1", "--out", str(out)]) == 0
+        assert len(out.read_text("utf-8").splitlines()) == 2
+        printed = capsys.readouterr().out
+        assert "greedy" in printed and "只量了前面幾筆" in printed
+    finally:
+        torch.set_num_threads(threads)
