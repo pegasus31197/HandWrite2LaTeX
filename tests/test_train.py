@@ -202,6 +202,19 @@ def test_train_outputs_and_resume_matches_uninterrupted(processed, tmp_path):
     assert [r["loss"] for r in split_records] == [r["loss"] for r in records]
 
 
+def test_resume_matches_uninterrupted_with_workers(processed, tmp_path):
+    # 線上增強的亂數在 DataLoader worker 裡：worker 跨 epoch 沿用時，續訓重建 worker 後
+    # 增強與打亂順序都會和一次跑完不同
+    config = write_config(tmp_path / "c.yaml", processed, num_workers=2)
+    full, split = tmp_path / "full", tmp_path / "split"
+    train(config, full, device="cpu")
+    train(config, split, device="cpu", stop_after=2)
+    train(config, split, device="cpu", resume=True)
+    a, b = checkpoint.load(full / "last.pt"), checkpoint.load(split / "last.pt")
+    for k, v in a["model"].items():
+        assert torch.equal(v, b["model"][k]), k
+
+
 def test_resume_rejects_changed_model(processed, tmp_path):
     config = write_config(tmp_path / "c.yaml", processed, epochs=1)
     train(config, tmp_path / "run", device="cpu")
