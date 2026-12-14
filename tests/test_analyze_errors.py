@@ -71,6 +71,7 @@ def test_analyze_and_report(tmp_path):
     r = analyze(samples, min_count=1)
     assert r["n_wrong"] == 3 and r["symbol_only"] == 1
     assert r["ed_hist"]["1"] == 1 and r["ed_hist"]["3–5"] == 2
+    assert r["extra_tail"] == 0 and r["early_stop"] == 1  # "a+b" → ""
     assert (("2", "z"), 1) in r["subs"]
     assert dict(r["dels"])["+"] == 1
     by = {b["name"]: b for b in r["by_structure"]}
@@ -105,3 +106,9 @@ def test_compare(tmp_path, capsys):
     assert main([str(a), "--compare", str(b), "--min-count", "1"]) == 0
     out = capsys.readouterr().out
     assert "McNemar" in out and "差異不顯著" in out
+
+
+def test_extra_tail():
+    r = analyze([Sample("a", "y>x", "y>x>x"), Sample("b", "x^{2}", "x")])
+    assert r["extra_tail"] == 1 and r["early_stop"] == 1
+    assert "結尾多寫（該停沒停）：1 筆" in format_report(r)

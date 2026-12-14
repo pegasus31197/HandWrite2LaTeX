@@ -161,6 +161,8 @@ def analyze(samples: Sequence[Sample], *, min_count: int = 20, top: int = 15) ->
     ref_count: Counter[str] = Counter()
     ref_err: Counter[str] = Counter()
     symbol_only = 0
+    extra_tail = 0  # 預測 = 標註 + 多寫的結尾（該停沒停）
+    early_stop = 0  # 預測 = 標註的前段（太早停）
     ed1_examples: list[Sample] = []
     for s in samples:
         ref_count.update(s.ref_tokens)
@@ -173,6 +175,11 @@ def analyze(samples: Sequence[Sample], *, min_count: int = 20, top: int = 15) ->
             ed1_examples.append(s)
         if skeleton(s.ref_tokens) == skeleton(s.pred_tokens):
             symbol_only += 1
+        n_ref, n_pred = len(s.ref_tokens), len(s.pred_tokens)
+        if n_pred > n_ref and s.pred_tokens[:n_ref] == s.ref_tokens:
+            extra_tail += 1
+        elif n_pred < n_ref and s.ref_tokens[:n_pred] == s.pred_tokens:
+            early_stop += 1
         for op, r, p in ops:
             if op == "s":
                 subs[(r, p)] += 1
@@ -211,6 +218,8 @@ def analyze(samples: Sequence[Sample], *, min_count: int = 20, top: int = 15) ->
         "n_wrong": len(wrong),
         "ed_hist": ed_hist,
         "symbol_only": symbol_only,
+        "extra_tail": extra_tail,
+        "early_stop": early_stop,
         "by_structure": by_structure,
         "subs": subs.most_common(top),
         "dels": dels.most_common(top),
@@ -265,6 +274,10 @@ def format_report(r: dict, *, examples: int = 10) -> str:
         lines.append(
             f"  只有符號錯（結構對）：{so} 筆（{_pct(so / r['n_wrong'])}）"
             f"｜結構錯：{r['n_wrong'] - so} 筆（{_pct(1 - so / r['n_wrong'])}）"
+        )
+        lines.append(
+            f"  前面全對、結尾多寫（該停沒停）：{r['extra_tail']} 筆"
+            f"｜前面全對、太早結束：{r['early_stop']} 筆"
         )
     lines += ["", "== 依結構（標註含有該結構的樣本；可重複計入）=="]
     for b in r["by_structure"]:
