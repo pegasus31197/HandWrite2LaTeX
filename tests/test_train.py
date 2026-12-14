@@ -112,6 +112,16 @@ def test_mathwriting_configs_share_model():
     }
     assert reg["data"]["root"] == ft["data"]["root"]
     assert reg["data"]["name"] != ft["data"]["name"]
+    # mwpt2：預訓練只差資料與 epoch 數；微調除了 init_from 與 data.name 都與 mwft_reg 相同
+    pre2 = load_config("configs/model_c_mwpt2.yaml")
+    ft2 = load_config("configs/model_c_mwft2.yaml")
+    assert pre2["model"] == ft2["model"] == base["model"]
+    assert {k for k in pre2["train"] if pre2["train"][k] != pre["train"][k]} == {"epochs"}
+    assert pre2["data"]["val_root"] == pre["data"]["val_root"]
+    assert ft2["train"]["init_from"] == "runs/c_mwpt2/last.pt"
+    assert {k for k in ft2["train"] if ft2["train"][k] != reg["train"][k]} == {"init_from"}
+    assert ft2["data"]["root"] == reg["data"]["root"]
+    assert ft2["data"]["name"] not in (reg["data"]["name"], ft["data"]["name"])
 
 
 def test_build_model_unknown():

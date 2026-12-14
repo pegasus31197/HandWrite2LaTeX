@@ -35,6 +35,11 @@ NCUE 深度學習期末專題，4 人。
      - normalizedLabel 含有 `...` 或 `\cdot\cdot\cdot`
   - 參考數字（以 WAP 版 CROHME 標註估計的 vocab；與凍結的 vocab.txt token 集合相同）：train 通過第 1 步 112,203 筆，第 2 步剔除 9,854 筆，剩 102,349 筆。
   - 不使用 HF `deepcopy/MathWriting-human`：它的 `latex` 欄就是 normalizedLabel，影像是已加過擾動的 JPEG。
+  - mwpt2（12/14 加入，只用於模型 C 的預訓練實驗；vocab 不變）：上述規則另外改三處，輸出 `data/mathwriting2/`。
+    - 使用 train、valid、test、synthetic 四個 split（synthetic 是官方用人寫符號拼成的合成筆跡）。
+    - 第 2 步剔除的樣本改用原始 `label`（保有 `\sin`、`\ldots`），strict normalize + 移除冗餘括號後 token 全部在 vocab.txt 內、且不超過 199 個就保留。
+    - 標註與開發集（`data/crohme_dev/val.tsv`）或 CROHME 2014 test 任一筆相同的樣本剔除。
+    - 參考數字：649,196 筆 InkML，通過第 1 步 314,446 筆；第 2 步衝突 39,632 筆，救回 29,132 筆；與開發集／test 相同剔除 874 筆；剩 303,072 筆（train 109,690、valid 6,145、test 3,646、synthetic 183,591），213,910 種式子。
 - 開發集（12/10 加入）：CROHME 2016 test（1,147 筆）+ CROHME 2019 test（1,199 筆），取自同一個 Zenodo 套件的 `INKML/val/CROHME2016_test/`、`INKML/test/CROHME2019_test/`。只用來比較設定（超參數、訓練方式），不進訓練；主表的 test 仍是 CROHME 2014 test。
   - 原因：CROHME val 只有 442 筆、約 45% 的標註在 train 出現過；開發集是新的書寫者與式子（標註出現在 train 的只有 0.9%），合計 2,346 筆，ExpRate 的 95% 信賴區間約 ±2 pp（val 未見過的式子 245 筆約 ±6 pp）。
   - 處理規則與 CROHME 2014 test 相同（不套修正表、不剔除）；實測 0 筆不合法、0 OOV、最長 108 token。
@@ -136,6 +141,7 @@ class Recognizer(nn.Module):
   - 快速評分：`python -m src.train.score_checkpoint --checkpoint <pt> --split test`（greedy；輸出 `id\tref\tpred` 的 tsv、依長度分組與 unseen 指標）。開發集：`--data data/crohme_dev --split val`。
   - 正則化選項（預設關閉）：`train.label_smoothing`、`train.decay_norm_bias_embedding: false`（norm、bias、embedding 不做 weight decay）、`train.ema_decay`（val、best 檔用權重的指數移動平均；`last.pt` 另存 `ema`）。
 - MathWriting 預訓練（實驗，模型 C）：`python -m scripts.fetch_mathwriting` → `python -m scripts.prepare_mathwriting`（輸出 `data/mathwriting/`，與 `data/processed` 同格式）→ `configs/model_c_mwpt.yaml` 預訓練 → `configs/model_c_mwft.yaml` 在 CROHME 微調；`configs/model_c_mwft_reg.yaml` 是同樣的微調加上正則化組合（label smoothing 0.1、weight decay 0.05、EMA 0.999），用開發集比較。
+  - mwpt2：`python -m scripts.prepare_mathwriting --out data/mathwriting2 --no-png --splits train valid test synthetic --recover-label --exclude-tsv data/crohme_dev/val.tsv data/processed/test.tsv` → `configs/model_c_mwpt2.yaml`（10 epoch）→ `configs/model_c_mwft2.yaml`（除了 `init_from`、`data.name` 與 mwft_reg 相同），用開發集與 mwft_reg 比較。
 - 公平比較的訓練預算（12/13 決定）：A–C 一律 200 個 epoch（相同 epoch 數，不用相同 GPU 時數：同設定下 Colab T4 每步約為 RTX 5070 的 2.7 倍時間）；各自以 val ExpRate 挑 best。
 
 ## 評估【凍結】（唯一實作：`src/eval/metrics.py`）
