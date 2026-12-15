@@ -1,0 +1,11 @@
+# 模型 C：DenseNet-B encoder（A–C 共用，不在這裡設定）+ Transformer decoder
+# 負責：林玄晉。超參數參考 BTTR / CoMER 在 CROHME 上的設定。
+model:
+  name: c
+  d_model: 256
+  nhead: 8
+  num_layers: 3
+  dim_feedforward: 1024
+  dropout: 0.3
+
+# 訓練設定（lr、batch size、epoch、scheduler…）等共用訓練框架定好格式後再補。
