@@ -58,6 +58,8 @@ python -m scripts.build_vocab --input data/processed/train.tsv --output vocab.tx
 
 ## Demo：Zenbook Duo 書寫板
 
+> 這是 Demo 的附加功能。一般電腦（單螢幕、滑鼠或觸控筆）也能用：書寫板和結果頁開成兩個視窗或分頁，用滑鼠寫字即可；不需要 GPU。
+
 在 C 面（ScreenPad Plus）手寫、按「揭曉」後在主螢幕顯示結果（KaTeX 渲染、LaTeX、SymPy 計算、模型看到的影像）。
 兩頁在同一個瀏覽器內同步，建議用 Edge 或 Chrome；不需要網路（KaTeX 已放在 `src/demo/static/vendor/`）。
 
