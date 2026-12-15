@@ -122,6 +122,16 @@ def test_mathwriting_configs_share_model():
     assert {k for k in ft2["train"] if ft2["train"][k] != reg["train"][k]} == {"init_from"}
     assert ft2["data"]["root"] == reg["data"]["root"]
     assert ft2["data"]["name"] not in (reg["data"]["name"], ft["data"]["name"])
+    # A–C 共用做法（乾淨版）：預訓練只差資料，微調只差 init_from 與 data.name
+    pt_c = load_config("configs/model_c_pt.yaml")
+    ft_c = load_config("configs/model_c_ft.yaml")
+    assert pt_c["model"] == ft_c["model"] == base["model"]
+    assert pt_c["train"] == pre["train"]
+    assert pt_c["data"]["root"] == "data/mathwriting_clean"
+    assert pt_c["data"]["val_root"] == pre["data"]["val_root"]
+    assert ft_c["train"]["init_from"] == "runs/c_pt/last.pt"
+    assert {k for k in ft_c["train"] if ft_c["train"][k] != reg["train"][k]} == {"init_from"}
+    assert ft_c["data"]["root"] == reg["data"]["root"]
 
 
 def test_build_model_unknown():

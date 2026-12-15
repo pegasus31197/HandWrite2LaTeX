@@ -1,8 +1,8 @@
-# 模型 B + 共用 beam search + 評估腳本 開發指南（給張立璿與 AI 助手）
+# 模型 B + 評估腳本 開發指南（給張立璿與 AI 助手）
 
-> 作者：林玄晉（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-10。
+> 作者：林玄晉（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-15。
 > 規格以 repo 根目錄的 `CLAUDE.md` 為準（檔名是給 Claude Code 讀的，內容就是全組規格），本檔只說明「要做什麼、怎麼接上現有程式」。
-> 模型 B 是你確定負責的部分。第 5、6 節的共用 beam search 和評估腳本來自分工建議，**還沒經組內確認**，確認之後再開始做。
+> 模型 B 是你確定負責的部分。12/15 更新：共用 beam search 已由林玄晉完成（第 5 節，不用寫）；A–C 都要另外跑「MathWriting 預訓練 + CROHME 微調」，步驟見 `docs/pretrain-finetune-guide.md`。第 6 節的評估腳本來自分工建議，**還沒經組內確認**。
 
 ## 0. 給 AI 助手的指示（請先讀完再動手）
 
@@ -12,7 +12,7 @@
 4. 不要自己假設規格裡標【TBD】的項目（例如用開發集挑 best），遇到時先提醒。
 5. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
 6. import 一律從 repo 根目錄寫（`from src.models.encoder import DenseNetEncoder`），腳本用 `python -m ...` 執行；專案不打包成 package。
-7. 一個 PR 只做一件事：模型 B、beam search、評估腳本各開一條 branch、各一個 PR。
+7. 一個 PR 只做一件事：模型 B、評估腳本各開一條 branch、各一個 PR。`src/models/beam_search.py` 是共用檔案，不要改。
 
 ## 1. 現在有什麼可以直接用
 
@@ -113,7 +113,7 @@ def next_token_logprobs(self, prefix, memory, memory_mask) -> Tensor:
 
 B 的 attention 和 coverage 是逐步累積的，最簡單的寫法是在 `next_token_logprobs` 裡**從頭重跑整段 prefix**（和模型 C 一樣不做快取），最長 200 步，CPU 推論還可以接受。之後如果推論時間超過 500 ms 的目標，再考慮快取 hidden state 和 coverage。
 
-`generate` 先只做 greedy（`beam_size=1`），`beam_size > 1` 時拋 `NotImplementedError`，等第 5 節的共用 beam search 完成後再接上。
+`generate` 自己實作 greedy（`beam_size=1`）；`beam_size > 1` 時呼叫第 5 節的共用 `beam_search`。
 
 ### 接上訓練框架
 1. `src/models/model_b.py`：`class AttentionGRURecognizer(Recognizer)`，加上 `from_config(cls, config, vocab)`（比照 `TransformerRecognizer.from_config`）。
@@ -159,9 +159,10 @@ data:
 | `test_memory_padding_is_ignored` | 同一張圖右邊多補 padding，logits 不變，padding 格子的 attention 為 0 |
 | `test_attention_sums_to_one` | `generate_with_attention` 每一步的 attention 加總為 1、shape 正確 |
 | `test_next_token_logprobs` | 與 `forward` 最後一步一致；`<pad> <sos> <unk>` 是 -inf |
-| `test_generate_greedy_respects_max_len`、`test_beam_search_not_yet_available` | 同模型 C |
+| `test_generate_greedy_respects_max_len` | 同模型 C |
+| `test_beam1_matches_greedy` | `generate(beam_size=1)` 與 `beam_search(model, ..., beam_size=1)` 相同（參考 `tests/test_beam_search.py`） |
 | `test_from_config`、`test_default_config_matches_yaml` | 從 `configs/model_b.yaml` 建得起來 |
-| `test_overfits_two_samples` | 兩張圖、兩個不同標註，訓練約 300 步後 `generate` 完全答對 |
+| `test_overfits_two_samples` | 兩張圖、兩個不同標註，訓練約 300 步後 `generate` 完全答對（greedy 與 `beam_size=5` 都要） |
 
 **overfit 測試的注意事項：** 訓練前要把**所有** `nn.Dropout` 的 `p` 設成 0（包含 encoder 裡面的）：
 
@@ -173,29 +174,24 @@ for m in model.modules():
 
 否則只有 2 筆資料時，encoder 的 BatchNorm 統計值在 train 和 eval 模式下會對不上。原型實測：train loss 已經接近 0，eval 卻只有 86% 正確；把 dropout 關掉後就是 100%。
 
-## 5. 共用 beam search（建議分工，待確認；目標 12/14）
+## 5. 共用 beam search（12/15 已完成，不用寫）
 
-A、B、C 的 `generate(beam_size > 1)` 都會呼叫這份共用實作。
+林玄晉已經寫好 `src/models/beam_search.py`（測試在 `tests/test_beam_search.py`），模型 C 已接上。模型 B 只要：
 
-- 位置：`src/models/beam_search.py`，`beam_search(model, img, img_mask, beam_size=5, max_len=200) -> list[str]`。
-- 只透過單步介面使用模型：`model.encode`、`model.next_token_logprobs`、`model.vocab`（轉回字串用 `model.vocab.decode(ids)`，會去掉特殊 token），不要依賴任何模型的內部細節。
-- 一筆一筆處理（batch 裡每張圖各自做 beam），把 `memory`、`memory_mask` 用 `index_select` 或 `expand` 擴充成 beam 數。
-- 規則：
-  - 產生 `<eos>` 的候選移到「已完成」；已完成的候選數達到 `beam_size`，或長度到 `max_len`（含 `<eos>`）就停。
-  - 最後選分數最高的。分數用 log-prob 總和除以長度（長度正規化）。正規化方式寫在 docstring，三個模型共用同一種。
-  - 到 `max_len` 都沒有完成的候選時，回傳目前最好的。
-- 測試（`tests/test_beam_search.py`）：
-  - 用一個假模型（`next_token_logprobs` 回傳寫死的機率表）驗證：beam 能找到 greedy 找不到的較佳序列。
-  - `beam_size=1` 的結果與 greedy 相同。
-  - 遵守 `max_len`、結果可重現。
-  - 對模型 C 的小模型實際跑一次。
-- 完成後通知林玄晉：A–C 的 `generate` 在 `beam_size > 1` 時改成呼叫它。模型 C 由林玄晉接，A、B 由各自負責人接。
+- 提供第 3 節的 `encode`、`next_token_logprobs`。
+- `generate(beam_size > 1)` 呼叫 `beam_search(self, img, img_mask, beam_size=beam_size, max_len=max_len)`；寫法照抄 `TransformerRecognizer.generate`，或看 `docs/pretrain-finetune-guide.md` 第 3 節。
+- 規則（已寫在檔案 docstring）：每張圖各自保留 k 個候選；分數 = log-prob 總和 ÷ 長度（含 `<eos>`）；`<eos>` 只收當步前 k 名；停止條件同 HuggingFace `early_stopping=False`（最好的已完成分數 ≥ 未完成候選能達到的最高平均）。
+- 熱力圖用的 `generate_with_attention` 仍是 greedy，不受影響。
 
 ## 6. 評估腳本（建議分工，待確認）
 
 規格見 `CLAUDE.md`「評估」，該段【凍結】：test 不剔除任何樣本，分母固定 986；預測和標註都經過 `normalize` → `tokenize` 再比較。指標一律呼叫 `src/eval/metrics.py`，**不可自己重算**。
 
-- 已經有一個 greedy 的快速版：`python -m src.train.score_checkpoint --checkpoint <best.pt> --split test`（林玄晉寫的，輸出同格式的 tsv，並依長度分組）。正式的評估腳本要補上 beam search、推論時間和 score 指令，可以參考或重用它。
+- 已經有的（林玄晉寫的，可以參考或重用）：
+  - `python -m src.train.score_checkpoint --checkpoint <best.pt> --split test [--beam 5]`：A–C 的 predict + 打分數，輸出 `id\tref\tpred` 的 tsv，依長度分組。
+  - `python -m src.train.time_inference --checkpoint <best.pt> --data data/processed`：推論時間（照規格：CPU、4 threads、batch 1、beam 5、warm-up 10）。
+  - `python -m scripts.analyze_errors <tsv> [--compare <tsv>]`：錯誤分析與兩個模型的 McNemar 檢定。
+- 還缺的主要是模型 D 能共用的 score 指令，以及把 A–D 的結果整理成主表。
 - 位置：`src/eval/evaluate.py`（可以 import torch；`metrics.py` 本身是純 Python、凍結）。
 - 分兩段，模型 D 才能共用：
   1. **predict**（A–C）：`python -m src.eval.evaluate predict --config configs/model_c.yaml --checkpoint <best.pt> --split test --beam 5 --out results/c_test_beam5.tsv`，輸出每筆 `id\tref\tpred`。模型由 `src/train/registry.py` 的 `build_model` 建立，checkpoint 用 `torch.load(weights_only=True)` 讀 `["model"]`。
@@ -217,6 +213,7 @@ A、B、C 的 `generate(beam_size > 1)` 都會呼叫這份共用實作。
    ```
 4. 用全部資料試跑 2 個 epoch（`--out runs/b_smoke2 --epochs 2`）：loss 應該從約 4 往下降，val ExpRate 0% 是正常的。
 5. 正式訓練：`python -m src.train.train --config configs/model_b.yaml --out <輸出資料夾>`。中斷了就在同一行加 `--resume`。
+6. 照 `docs/pretrain-finetune-guide.md` 做 MathWriting 預訓練 + CROHME 微調（主表的第二組結果）。
 
 ## 8. 在 Google Colab 上訓練
 
@@ -259,5 +256,4 @@ token = userdata.get("GH_TOKEN")
 | 跑完 preflight | 「開訓前檢查摘要」整段 |
 | 訓練中，每隔一段時間 | `metrics.jsonl` 最後幾行 |
 | 訓練完成 | best 檔名（例如 `b_crohme_ep120_exp40.12.pt`），把檔案放到共享 Drive |
-| beam search 完成 | branch 和介面說明，林玄晉接上模型 C |
 | 遇到框架、encoder 或資料的問題 | 錯誤訊息全文，不要自己改共用檔案 |

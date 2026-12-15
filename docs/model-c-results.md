@@ -5,6 +5,8 @@
 
 ## 1. 結論
 
+> **12/15 變更**：A–C 統一用乾淨版 MathWriting（剔除與開發集／test 相同的式子，`data/mathwriting_clean`）預訓練 + 同一套微調（`docs/pretrain-finetune-guide.md`）。模型 C 用 `configs/model_c_pt.yaml` → `configs/model_c_ft.yaml` 重跑，重跑結果將取代下面的 mwft_reg ep38 成為最終版；本檔其餘數字是重跑前的實驗紀錄。
+
 - **最終版 C：`c_crohme-mwpt-reg_ep38_exp82.13.pt`（mwft_reg ep38）+ beam 5。**
   開發集 ExpRate 65.60%（只用 CROHME 訓練的 baseline 是 42.63%，+23.0 pp）。
 - 最大的改進來自 MathWriting 預訓練（+21.7 pp）；beam 5 再 +1.3 pp。
