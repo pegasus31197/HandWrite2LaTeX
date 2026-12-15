@@ -14,30 +14,44 @@ NCUE 深度學習期末專題，4 人。
 - 不要直接 commit 到 main；在 feature branch 上工作，透過 PR 合併（至少一人 review）。
 - commit 前執行：`ruff format . && ruff check .` 與 `pytest`。
 - 專案不打包成 package：一律 `from src.data.normalize import ...`；腳本用 `python -m scripts.xxx` 執行；pytest 已設定 `pythonpath = ["."]`。
-- `src/data/normalize.py`、`src/data/vocab.py`、`src/eval/metrics.py`、`scripts/` 與它們的 test 必須是純 Python，不可 import torch（`tests/test_pure_python.py` 會檢查）。
+- `src/data/normalize.py`、`src/data/labels.py`、`src/data/vocab.py`、`src/eval/metrics.py`、`scripts/` 與它們的 test 必須是純 Python，不可 import torch（`tests/test_pure_python.py` 會檢查）。
 
 ### 凍結檔案（未經確認不可修改）
 - `src/data/normalize.py`、`tests/test_normalize.py`
 - `src/eval/metrics.py`
-- `vocab.txt`（12/7 凍結）
+- `vocab.txt`（12/7 凍結）、`scripts/crohme2014/`（id 清單與修正表；改了 vocab 可能跟著變）
 - `src/models/base.py` 的 `Recognizer` 介面
 
 ## 資料【凍結】
-- 主資料集：CROHME 2014。train 8,836 筆 → 95% train / 5% val（seed=42）；test = CROHME 2014 test（986 筆）。
+- 主資料集：CROHME 2014。train 8,834 筆 → 95% train / 5% val（seed=42）；test = CROHME 2014 test（986 筆）。
+  - 來源：TC-11 已無法連線，改從 [Zenodo 的 ICDAR 2023 CROHME 套件](https://zenodo.org/records/8428035)（CC BY-NC-SA 3.0）的 `INKML/train/CROHME2019/` 取出。`python -m scripts.fetch_crohme` 只下載需要的約 30 MB，放到 `data/raw/crohme2014/{train,test}/`。
+  - 取哪些檔由 `scripts/crohme2014/{train,test}_ids.txt` 決定：test 為套件內 `listTestInkml.txt` 的 986 筆；train 8,834 筆（官方 8,836，套件缺 `MfrDB0104` 等 2 筆）。
+  - 切法：train 依 id 排序後用 `random.Random(42)` 打亂，前 `round(N × 0.05)` 筆為 val（val 442、train 8,392）。
 - 輔助資料：MathWriting 官方 InkML（CC BY-NC-SA 4.0），只用於預訓練實驗；使用 normalizedLabel。依序過濾：
-  1. 只保留 `tokenize(normalize(normalizedLabel))` 的 token 全部在 vocab.txt 內的樣本。
+  1. 只保留 `tokenize(normalize(normalizedLabel))`（之後同樣移除冗餘括號）的 token 全部在 vocab.txt 內的樣本。
   2. 剔除與 CROHME 寫法衝突的樣本（normalizedLabel 把 `\sin` 寫成 `sin`、把省略號展開），符合任一條就剔除：
      - 原始 `label` 經 normalize 後含有任一函數指令（`FUNCTION_NAMES` 的 32 個，例如 `\sin`）
      - normalizedLabel 含有前後不接字母的函數名純字母（例如 `sin x`）
      - normalizedLabel 含有 `...` 或 `\cdot\cdot\cdot`
-  - 參考數字（以 WAP 版 CROHME 標註估計的 vocab）：train 通過第 1 步 112,203 筆，第 2 步剔除 9,854 筆，剩 102,349 筆。
+  - 參考數字（以 WAP 版 CROHME 標註估計的 vocab；與凍結的 vocab.txt token 集合相同）：train 通過第 1 步 112,203 筆，第 2 步剔除 9,854 筆，剩 102,349 筆。
   - 不使用 HF `deepcopy/MathWriting-human`：它的 `latex` 欄就是 normalizedLabel，影像是已加過擾動的 JPEG。
-- 長度：train / val 樣本的 token 數 > 199（加上 `<eos>` 超過 `max_len`）時剔除；CROHME train 實測 0 筆。test 一律不剔除（見「評估」）。
-- 渲染：InkML → 灰階 PNG，黑底白字（0 = 背景），筆畫寬 3 px，等比例縮放至高 ≤128、寬 ≤1024，四周 padding 8 px。
-- 儲存：`data/processed/{split}/{id}.png` + `data/processed/{split}.tsv`（`id\tlatex`，無 header；`latex` 欄存 `normalize` 過的字串）。`data/` 不進 git。
+- 長度：train / val 樣本的 token 數 > 199（加上 `<eos>` 超過 `max_len`）時剔除；CROHME train 實測 0 筆（最長 96）。test 一律不剔除（見「評估」）。
+- 渲染（唯一實作：`src/data/render.py`）：InkML → 灰階 PNG，黑底白字（0 = 背景），筆畫寬 3 px，等比例縮放至高 ≤128、寬 ≤1024，四周 padding 8 px。
+  - 固定高度：筆跡內容縮放到高 100 px；太寬時改以內容寬 1008 px 為上限。未增強時影像高 116。
+  - 以 4 倍超取樣後縮小做反鋸齒（邊緣是灰階）；筆畫圓頭圓角，只有一個點的筆畫畫成圓點。
+  - Demo 的 `src/data/preprocess.py` 也要縮放到同樣的內容高度。
+- 儲存：`data/processed/{split}/{id}.png` + `data/processed/{split}.tsv`（`id\tlatex`，無 header；`latex` 欄存 `normalize` 過的字串，依 id 排序）+ `data/processed/{split}_ink.jsonl.gz`（縮放到影像座標的筆跡，PNG 就是由它渲染）。`data/` 不進 git。
+  - 產生方式：`python -m scripts.prepare_crohme --train data/raw/crohme2014/train --test data/raw/crohme2014/test`。id 為 InkML 檔名。
+- 標註處理（依序）：去掉外層 `$` → 套用修正表 → `normalize` → 移除冗餘括號。後兩步的結果仍是 normalize 的固定點，評估流程不變。
+  - 修正表 `scripts/crohme2014/fixes.tsv`（73 筆：train 47、test 26）：原始標註有錯、依筆跡判定的正確標註，多數與 WAP 版相同（內部殘留 `$`、`l o g` 應為 `\log`、`\lbrack`、`\parallel`、`ABOVE`/`BELOW` 等）。每行 `id\t原始標註\t修正後`；原始標註不符時不套用並警告。
+  - 移除冗餘括號（`src/data/labels.py` 的 `strip_redundant_braces`）：normalize 已把所有參數包成 `{}`，其餘的 `{...}` 手寫看不出來，一律拿掉（`{-{lT}}` → `-lT`、`{v_{1}}^{2}` → `v_{1}^{2}`）；拿掉後不合法的保留（`{x^{2}}^{3}`）。影響 train 2,117 筆、test 44 筆。
+  - 結果：與 WAP 版標註相比，train 只有 20 筆不同（WAP 弄丟數字的 0，如 `1.0` → `1`；以及 `3,1415`），test 只有修正表手寫的 5 筆不同（RIT_2014_191、216、217、225、51，WAP 也錯）。
+  - train / val 剔除：XML 或座標壞掉、缺標註、沒有筆跡、`normalize(strict=True)` 失敗、token 數 > 199。test 只要讀得到標註就保留（不合法的標註用 lenient normalize，沒有筆跡就存空白影像）。
 - 資料增強（A–C 共用，只用於 train）：rotation ±3°、scale 0.9–1.1、shear ±0.1、筆畫寬 2–4 px（在 ink 層做）。
+  - 線上即時渲染：`CrohmeDataset(..., augment=True)` 每次取樣都從筆跡檔重新增強再渲染；四個參數每次都在範圍內均勻取樣。scale 乘在目標高度 100 px 上，增強後仍受 128 × 1024 上限限制。
 - Dataset 回傳原始影像；各模型的 transform 自行處理尺寸（TrOCR 用自己的 processor，384×384）。
-- 12/6 前：用 `python -m scripts.inventory_labels <train 目錄> <test 目錄>` 盤點原始 CROHME InkML（筆數、`$` 與 `\lt` 等寫法、strict 失敗、token 清單、長度分布），有問題先修 normalize 再產生 vocab.txt。目前的規則只用 WAP 整理過的標註驗證過（train 8,835 筆，比官方少 1 筆）。
+  - `src/data/dataset.py`：`CrohmeDataset(root, split, vocab, augment=False, transform=None)`；`collate` 把影像以 0 補到 batch 最大尺寸再補到 16 的倍數，產生 `img`、`img_mask`（True = padding）、`tgt_in`（`<sos>` + tokens）、`tgt_out`（tokens + `<eos>`，以 `<pad>` 補齊）。
+- 盤點：`python -m scripts.inventory_labels <train 目錄> <test 目錄>`（筆數、`$` 與 `\lt` 等寫法、strict 失敗、token 清單、長度分布）。12/7 已對原始 CROHME InkML 跑過，問題由修正表與移除冗餘括號處理，normalize 不變。
 
 ## LaTeX 正規化與 Tokenizer【凍結】
 - 唯一實作：`src/data/normalize.py`（附 `tests/test_normalize.py`）。API：`normalize(latex, *, strict=False) -> str`、`tokenize(latex) -> list[str]`。評估與建 vocab 一律用 `tokenize(normalize(s))`。
@@ -75,12 +89,16 @@ NCUE 深度學習期末專題，4 人。
   - `\sqrt[n]{x}` 切成 `\sqrt [ n ] { x }`，`[`、`]` 與一般方括號共用 token。
   - 其餘每個字元一個 token：數字逐位切開，非 ASCII 字元（如 `×`）不轉換。空白只當分隔。
   - vocab 以外的 token 保留原字串，不轉成 `<unk>`；轉 id 用 `src/data/vocab.py`（OOV → `<unk>`）。
-- vocab.txt：每行 1 個 token，行號（從 0 起算）即 id，LF 換行。0–3 固定為 `<pad> <sos> <eos> <unk>`，其餘依 train 出現次數由高到低、同次數依字典序；`min_freq=1`。由 `python -m scripts.build_vocab` 從 `data/processed/train.tsv` 產生，檔案已存在時要加 `--force` 才會覆寫。12/7 凍結。
+- vocab.txt：每行 1 個 token，行號（從 0 起算）即 id，LF 換行。0–3 固定為 `<pad> <sos> <eos> <unk>`，其餘依 train 出現次數由高到低、同次數依字典序；`min_freq=1`。由 `python -m scripts.build_vocab` 從 `data/processed/train.tsv` 產生，檔案已存在時要加 `--force` 才會覆寫。12/7 凍結：112 個 token（含 4 個特殊 token），val / test 沒有 OOV。
 - 特殊 token：`<pad>=0`、`<sos>=1`、`<eos>=2`、`<unk>=3`。
 - `max_len = 200`（含 `<eos>`）。
 
 ## 模型
-- A–C 共用 encoder：DenseNet-B（WAP 設定），輸出 1/16 解析度的 feature map 與 mask。
+- A–C 共用 encoder：DenseNet-B（WAP 設定），輸出 1/16 解析度的 feature map 與 mask。唯一實作：`src/models/encoder.py` 的 `DenseNetEncoder`（負責：林玄晉）。
+  - 介面：`forward(img, img_mask) -> (feat, mask)`；`feat` 為 `(B, 684, ceil(H/16), ceil(W/16))`，`mask` 為 `(B, ceil(H/16), ceil(W/16))` bool、True = padding；16×16 區塊內有任一有效像素即算有效。H、W 不是 16 的倍數時 encoder 自己在右、下補 0。
+  - 架構：7×7 conv（48 ch、stride 2）+ 2×2 max pool → 3 個 dense block（bottleneck、每個 16 層、growth rate 24）、之間 2 個 transition（channel × 0.5、2×2 avg pool）→ BatchNorm；dropout 0.2；約 2.98 M 參數。
+  - A–C 各自建立一份、從頭訓練（不用 ImageNet 權重），程式與超參數相同，不在各模型 config 裡改；位置編碼、降維、pooling 由各 decoder 處理。A–C 開訓後視同凍結。
+  - 量顯存與速度：`python -m src.models.encoder`（GPU 上量 128 × 1024 各 batch size 的峰值顯存；CPU 上量推論時間）。
 - A：GRU decoder（無 attention）；B：GRU + attention（需能輸出熱力圖）；C：Transformer decoder；D：`microsoft/trocr-small-handwritten` 微調。
 - 統一介面（`src/models/base.py`）：
 
@@ -112,7 +130,7 @@ class Recognizer(nn.Module):
 - SER：Σ edit distance / Σ 標註 token 數（corpus-level；不含特殊 token）。
 - edit distance：標準 Levenshtein，插入、刪除、替換各算 1。
 - 指標一律回傳 0–1 的小數，顯示時再乘 100。preds 與 refs 長度不同、為空，或標註 token 總數為 0 時拋 `ValueError`。
-- test 一律不剔除樣本，分母固定 986。超過 `max_len` 的樣本（WAP 版 test 有 1 筆 204 token）照算，必然算錯。
+- test 一律不剔除樣本，分母固定 986。超過 `max_len` 的樣本（test 有 1 筆 204 token：`505_em_51`）照算，必然算錯。
 - 推論時間：i5-10210U、batch=1、beam=5、`torch.set_num_threads(4)`；先 warm-up 10 筆，只計 `generate()`，取 test set 平均。
 - 主表用 beam=5；另附 greedy。
 - 目標：ExpRate ≥35%、≤2 ≥55%、SER <15%、推論 <500 ms。
