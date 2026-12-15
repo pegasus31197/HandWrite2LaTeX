@@ -12,7 +12,7 @@
 |---|---|---|
 | 只用 CROHME，200 epoch，greedy | 42.63% | 19.12% |
 | 預訓練 20 epoch + 微調，greedy | 64.32% | 7.92% |
-| 同上，beam 5 | **65.60%** | **7.59%** |
+| 同上，beam 5 | **65.39%** | **7.55%** |
 
 主表 A–C 各列兩組（12/15 決定）：
 
@@ -96,7 +96,8 @@ def generate(self, img, img_mask, beam_size=5, max_len=200):
 ```
 
 - 做法：每張圖各自保留 5 個候選；分數 = log-prob 總和 ÷ 長度（含 `<eos>`）；停止條件同 HuggingFace 的
-  `early_stopping=False`。細節見檔案開頭的 docstring。
+  `early_stopping=False`。細節見檔案開頭的 docstring。12/15 修正過停止條件（舊版會太早停），
+  請在 12/15 之後的 `feat/train` 上跑 beam。
 - 測試：刪掉 `test_beam_search_not_yet_available`，改成「`beam_size=1` 與 greedy 相同」和「`beam_size=5`
   能通過 overfit 測試」，寫法參考 `tests/test_beam_search.py` 的 `test_model_c_*` 與 `tests/test_model_c.py`。
 - 評分加 `--beam 5`（見第 5 節）。GPU 上 2,346 筆約 2–3 分鐘。
@@ -160,7 +161,7 @@ def generate(self, img, img_mask, beam_size=5, max_len=200):
 ## 6. 參考數字與時程
 
 - `data/mathwriting_clean`：101,851 筆、23,712 種式子（MathWriting 人寫 train 通過 vocab 與寫法過濾 102,349 筆，再剔除與開發集／test 相同的 498 筆）。
-- 模型 C：預訓練 + 微調在 RTX 5070 約 4.5 h；開發集 beam 5 為 65.60%（舊版資料，乾淨版重跑中）。
+- 模型 C：預訓練 + 微調在 RTX 5070 約 4.5 h；開發集 beam 5 為 65.39%（舊版資料、12/15 修正後的 beam；乾淨版重跑中）。
 - 建議時程：12/16 前準備好資料與兩個設定檔、接上 beam search；12/22 前跑完預訓練與微調；
   12/23 前回報開發集分數（greedy、beam 5）給林玄晉。
 

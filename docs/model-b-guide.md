@@ -180,7 +180,7 @@ for m in model.modules():
 
 - 提供第 3 節的 `encode`、`next_token_logprobs`。
 - `generate(beam_size > 1)` 呼叫 `beam_search(self, img, img_mask, beam_size=beam_size, max_len=max_len)`；寫法照抄 `TransformerRecognizer.generate`，或看 `docs/pretrain-finetune-guide.md` 第 3 節。
-- 規則（已寫在檔案 docstring）：每張圖各自保留 k 個候選；分數 = log-prob 總和 ÷ 長度（含 `<eos>`）；`<eos>` 只收當步前 k 名；停止條件同 HuggingFace `early_stopping=False`（最好的已完成分數 ≥ 未完成候選能達到的最高平均）。
+- 規則（已寫在檔案 docstring）：每張圖各自保留 k 個候選；分數 = log-prob 總和 ÷ 長度（含 `<eos>`）；`<eos>` 只收當步前 k 名；停止條件同 HuggingFace `early_stopping=False`（已完成的候選湊滿 k 條，且其中最差的 ≥ 這一步最高的總和 ÷ 目前長度）。12/15 修正過一次停止條件，12/15 之前跑的 beam 數字要重跑。
 - 熱力圖用的 `generate_with_attention` 仍是 greedy，不受影響。
 
 ## 6. 評估腳本（建議分工，待確認）

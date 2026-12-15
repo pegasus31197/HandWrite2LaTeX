@@ -115,7 +115,7 @@ NCUE 深度學習期末專題，4 人。
   - 量顯存與速度：`python -m src.models.encoder`（GPU 上量 128 × 1024 各 batch size 的峰值顯存；CPU 上量推論時間）。
 - A：GRU decoder（無 attention）；B：GRU + attention（需能輸出熱力圖）；C：Transformer decoder；D：`microsoft/trocr-small-handwritten` 微調。
 - 共用 beam search（A–C，12/15 公開）：`src/models/beam_search.py` 的 `beam_search(model, img, img_mask, beam_size, max_len)`，只透過模型的 `encode(img, img_mask) -> (memory, memory_mask)` 與 `next_token_logprobs(prefix, memory, memory_mask) -> (N, V)` 使用模型。A–C 的 `generate` 在 `beam_size > 1` 時呼叫它。
-  - 分數 = log-prob 總和 ÷ 長度（含 `<eos>`）；每步 `<eos>` 只收前 `beam_size` 名；最好的已完成分數 ≥ 未完成候選能達到的最高平均時停止（同 HuggingFace `early_stopping=False`）。
+  - 分數 = log-prob 總和 ÷ 長度（含 `<eos>`）；每步 `<eos>` 只收前 `beam_size` 名；已完成的候選只留分數最高的 `beam_size` 條，湊滿且其中最差的 ≥ 這一步最高的 log-prob 總和 ÷ 目前長度時停止（同 HuggingFace `early_stopping=False`；12/15 修正：舊版只比最好的一條，會在更好的長序列走完前就停）。
 - 統一介面（`src/models/base.py`）：
 
 ```python
