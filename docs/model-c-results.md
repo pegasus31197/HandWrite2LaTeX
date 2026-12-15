@@ -12,7 +12,7 @@
 - 最大的改進來自 MathWriting 預訓練（+21.7 pp）；beam 5 再 +1.3 pp。
   正則化組合（label smoothing、weight decay、EMA）沒有可量測的效果（+0.55 pp，在誤差內）。
 - 擴充預訓練資料（mwpt2，30 萬筆、21 萬種式子）總分持平（65.56%，McNemar p = 1），
-  但改變了錯誤的分布：長式子（≥31 token）+15.1 pp，短式子（≤10 token）−8.7 pp。
+  剔除與 mwpt 重疊的式子後仍持平（第 2 節）；但改變了錯誤的分布：長式子（≥31 token）+15.1 pp，短式子（≤10 token）−8.7 pp。
 - CROHME 2014 test 的正式評分還沒跑（見第 7 節）；主表會列 baseline、最終版 C、mwft2。
 
 ## 2. 評估方式與注意事項
@@ -35,10 +35,13 @@
   | 開發集 2,346 筆 | 47 筆（2.0%，39 種式子） | 0 | 21 筆（0.9%） |
   | CROHME 2014 test 986 筆 | 40 筆（4.1%，38 種式子） | 0 | 28 筆（2.8%） |
 
-  影響：mwft / mwft_reg 的開發集分數最多可能因此高估 2.0 pp（47 筆全部因為背過而答對的極端情況），
-  mwft2 不受影響，所以第 5.4 節 mwft_reg 與 mwft2「總分持平」的比較對 mwft_reg 略有利。
-  修正方式：用 `analyze_errors --exclude-refs data/mathwriting/train.tsv` 剔除這 47 筆，
-  在其餘 2,299 筆上重新比較（數字待補）。test 主表照規格維持 986 筆，另附剔除 40 筆後的數字。
+  其中不在 CROHME train、由 mwpt 多帶進來的：開發集 42 筆（1.79%）、test 34 筆（3.45%）。
+  影響（12/15 實測，開發集 beam 5）：剔除這 47 筆後，在其餘 2,299 筆上 mwft_reg 65.12%、
+  mwft2 65.16%，差 −0.04 pp，McNemar p = 1，第 5.4 節「總分持平」的結論不變。
+  這 47 筆上 mwft_reg 對 42 筆（89%）、沒看過這些式子的 mwft2 也對 40 筆（85%）
+  （由兩組 ExpRate 回推），只差 2 筆（約 0.09 pp）：這些式子本來就較常見、較好認，
+  高分主要不是因為背過。依此比例推估 test 高估約 0.2 pp（樣本只有 47 筆，數字不穩）。
+  處理：最終版維持 mwft_reg；test 主表照規格維持 986 筆，另附剔除 40 筆後（946 筆）的數字。
 
 ## 3. 模型與訓練設定
 
@@ -93,6 +96,10 @@
 | mwft | 59 | 83.48% | — | — |
 | mwft_reg | 38 | 82.13% | 74.29% | ep100 77.38%（unseen 65.31%） |
 | mwft2 | 49 | 80.09% | 71.84% | ep100 60.63%（unseen 49.39%） |
+
+mwpt2 只剔除開發集與 test 的式子，沒有剔除 CROHME val：val 有 89 筆（20.14%）的標註出現在
+mwpt2（其中 39 筆不在 CROHME train；mwpt 是 30 筆、6 筆）。mwft2 的 val 分數與挑 best epoch
+因此可能偏高，不能和其他模型的 val 直接比；開發集的比較不受影響。
 
 ### 4.3 CROHME 2014 test（986 筆）
 
@@ -171,7 +178,8 @@
 2. i5-10210U 推論時間（筆電）：
    `python -m src.train.time_inference --checkpoint <mwft_reg ep38> --data data/processed`
 3. mwft2 的「結尾多寫」筆數（`analyze_errors --compare`）。
-4. 剔除與 mwpt 重疊的 47 筆後，重新比較 mwft_reg 與 mwft2（`--exclude-refs`）；test 同樣另附剔除後的數字。
+4. ~~剔除與 mwpt 重疊的 47 筆後重新比較~~（12/15 完成，見第 2 節）；test 評分時另附剔除 40 筆後的數字
+   （`--exclude-refs data/mathwriting/train.tsv`）。
 5. PR 合併：`feat/data-pipeline` → `feat/model-c` → `feat/train` → `feat/duo-board`。
 
 ## 8. 審查重點
@@ -186,4 +194,4 @@
 | Dataset | `src/data/dataset.py` | 筆跡行改成 zlib 壓縮後行為不變 |
 | 結論 | 本檔第 4、5 節 | 數字與第 2 節的評估方式是否支持第 1 節的結論；有沒有拿 test 調參 |
 
-測試：`ruff format . && ruff check . && pytest`（396 passed，雲端 CPU 版 torch）。
+測試：`ruff format . && ruff check . && pytest`（397 passed，雲端 CPU 版 torch）。
