@@ -12,6 +12,8 @@
   4. 各 token 的錯誤率（出現至少 ``--min-count`` 次）；
   5. edit distance 1 的範例；
   6. ``--compare``：兩個 tsv 逐筆比較（都對、只有 A 對、只有 B 對、都錯）與 McNemar 精確檢定。
+- ``--exclude-refs``：剔除標註出現在指定 tsv（例如預訓練資料 ``data/mathwriting/train.tsv``）的
+  樣本，量資料重疊對分數的影響。
 - 「只有符號錯」：把非結構 token 都換成同一個記號後，預測與標註相同（版面對、只認錯字）。
 """
 
@@ -32,6 +34,7 @@ __all__ = [
     "align",
     "analyze",
     "compare",
+    "load_refs",
     "mcnemar_p",
     "read_predictions",
     "skeleton",
@@ -132,6 +135,18 @@ def skeleton(tokens: Sequence[str]) -> list[str]:
     return [
         t if t in STRUCTURE_TOKENS or t.startswith(("\\begin", "\\end")) else "·" for t in tokens
     ]
+
+
+def load_refs(paths: Sequence[str | Path]) -> frozenset[str]:
+    """``id\\tlatex`` tsv 的標註集合（``--exclude-refs``）。"""
+    refs: set[str] = set()
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                parts = line.rstrip("\r\n").split("\t")
+                if len(parts) >= 2:
+                    refs.add(parts[1])
+    return frozenset(refs)
 
 
 def mcnemar_p(only_a: int, only_b: int) -> float:
@@ -331,17 +346,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-count", type=int, default=20, help="token 錯誤率的最少出現次數")
     parser.add_argument("--top", type=int, default=15)
     parser.add_argument("--examples", type=int, default=10)
+    parser.add_argument(
+        "--exclude-refs",
+        nargs="+",
+        default=[],
+        help="剔除標註出現在這些 id\\tlatex tsv（例如預訓練資料）的樣本，只分析其餘的",
+    )
     args = parser.parse_args(argv)
 
     samples = read_predictions(args.tsv)
     print(f"===== {Path(args.tsv).name} =====")
+    excluded = load_refs(args.exclude_refs)
+    if excluded:
+        n = len(samples)
+        samples = [s for s in samples if s.ref not in excluded]
+        print(
+            f"剔除標註出現在 {'、'.join(args.exclude_refs)} 的 {n - len(samples)} 筆，"
+            f"只分析其餘 {len(samples)} 筆"
+        )
     print(
         format_report(
             analyze(samples, min_count=args.min_count, top=args.top), examples=args.examples
         )
     )
     if args.compare:
-        other = read_predictions(args.compare)
+        other = [s for s in read_predictions(args.compare) if s.ref not in excluded]
         print()
         print(
             format_compare(

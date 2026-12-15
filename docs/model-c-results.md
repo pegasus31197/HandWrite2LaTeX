@@ -1,6 +1,6 @@
 # 模型 C（DenseNet-B + Transformer decoder）結果整理
 
-最後更新：2026-12-14。負責：林玄晉。分支：`feat/train`。
+最後更新：2026-12-15。負責：林玄晉。分支：`feat/train`。
 規格以 `CLAUDE.md` 為準；本檔只整理實驗、結果與決策，供審查。
 
 ## 1. 結論
@@ -25,6 +25,18 @@
 - **test 的使用紀錄（如實揭露）**：12/10 曾對 C baseline 的 best 與 last.pt 跑過一次 test greedy
   （42.70% / 42.90%），用來確認 val 高估、決定改用開發集；之後所有設定都只看開發集，沒有再看 test。
 - 開發集與 test 的分數接近：baseline 開發集 42.63% vs test 42.70%。
+- **預訓練資料與評估資料的式子重疊（12/15 審查指出）**：第一版預訓練 mwpt 沒有剔除與開發集、test
+  相同的式子；mwpt2 有剔除。實測（標註字串完全相同）：
+
+  | 評估資料 | 標註出現在 mwpt（MathWriting 人寫 train） | 出現在 mwpt2 | 出現在 CROHME train |
+  |---|---|---|---|
+  | 開發集 2,346 筆 | 47 筆（2.0%，39 種式子） | 0 | 21 筆（0.9%） |
+  | CROHME 2014 test 986 筆 | 40 筆（4.1%，38 種式子） | 0 | 28 筆（2.8%） |
+
+  影響：mwft / mwft_reg 的開發集分數最多可能因此高估 2.0 pp（47 筆全部因為背過而答對的極端情況），
+  mwft2 不受影響，所以第 5.4 節 mwft_reg 與 mwft2「總分持平」的比較對 mwft_reg 略有利。
+  修正方式：用 `analyze_errors --exclude-refs data/mathwriting/train.tsv` 剔除這 47 筆，
+  在其餘 2,299 筆上重新比較（數字待補）。test 主表照規格維持 986 筆，另附剔除 40 筆後的數字。
 
 ## 3. 模型與訓練設定
 
@@ -157,7 +169,8 @@
 2. i5-10210U 推論時間（筆電）：
    `python -m src.train.time_inference --checkpoint <mwft_reg ep38> --data data/processed`
 3. mwft2 的「結尾多寫」筆數（`analyze_errors --compare`）。
-4. PR 合併：`feat/data-pipeline` → `feat/model-c` → `feat/train` → `feat/duo-board`。
+4. 剔除與 mwpt 重疊的 47 筆後，重新比較 mwft_reg 與 mwft2（`--exclude-refs`）；test 同樣另附剔除後的數字。
+5. PR 合併：`feat/data-pipeline` → `feat/model-c` → `feat/train` → `feat/duo-board`。
 
 ## 8. 審查重點
 
