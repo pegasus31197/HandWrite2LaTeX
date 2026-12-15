@@ -1,16 +1,18 @@
 # 模型 C（DenseNet-B + Transformer decoder）結果整理
 
-最後更新：2026-12-14。負責：林玄晉。分支：`feat/train`。
+最後更新：2026-12-15。負責：林玄晉。分支：`feat/train`。
 規格以 `CLAUDE.md` 為準；本檔只整理實驗、結果與決策，供審查。
 
 ## 1. 結論
+
+> **12/15 變更**：A–C 統一用乾淨版 MathWriting（剔除與開發集／test 相同的式子，`data/mathwriting_clean`）預訓練 + 同一套微調（`docs/pretrain-finetune-guide.md`）。模型 C 用 `configs/model_c_pt.yaml` → `configs/model_c_ft.yaml` 重跑，重跑結果將取代下面的 mwft_reg ep38 成為最終版；本檔其餘數字是重跑前的實驗紀錄。
 
 - **最終版 C：`c_crohme-mwpt-reg_ep38_exp82.13.pt`（mwft_reg ep38）+ beam 5。**
   開發集 ExpRate 65.60%（只用 CROHME 訓練的 baseline 是 42.63%，+23.0 pp）。
 - 最大的改進來自 MathWriting 預訓練（+21.7 pp）；beam 5 再 +1.3 pp。
   正則化組合（label smoothing、weight decay、EMA）沒有可量測的效果（+0.55 pp，在誤差內）。
 - 擴充預訓練資料（mwpt2，30 萬筆、21 萬種式子）總分持平（65.56%，McNemar p = 1），
-  但改變了錯誤的分布：長式子（≥31 token）+15.1 pp，短式子（≤10 token）−8.7 pp。
+  剔除與 mwpt 重疊的式子後仍持平（第 2 節）；但改變了錯誤的分布：長式子（≥31 token）+15.1 pp，短式子（≤10 token）−8.7 pp。
 - CROHME 2014 test 的正式評分還沒跑（見第 7 節）；主表會列 baseline、最終版 C、mwft2。
 
 ## 2. 評估方式與注意事項
@@ -25,6 +27,21 @@
 - **test 的使用紀錄（如實揭露）**：12/10 曾對 C baseline 的 best 與 last.pt 跑過一次 test greedy
   （42.70% / 42.90%），用來確認 val 高估、決定改用開發集；之後所有設定都只看開發集，沒有再看 test。
 - 開發集與 test 的分數接近：baseline 開發集 42.63% vs test 42.70%。
+- **預訓練資料與評估資料的式子重疊（12/15 審查指出）**：第一版預訓練 mwpt 沒有剔除與開發集、test
+  相同的式子；mwpt2 有剔除。實測（標註字串完全相同）：
+
+  | 評估資料 | 標註出現在 mwpt（MathWriting 人寫 train） | 出現在 mwpt2 | 出現在 CROHME train |
+  |---|---|---|---|
+  | 開發集 2,346 筆 | 47 筆（2.0%，39 種式子） | 0 | 21 筆（0.9%） |
+  | CROHME 2014 test 986 筆 | 40 筆（4.1%，38 種式子） | 0 | 28 筆（2.8%） |
+
+  其中不在 CROHME train、由 mwpt 多帶進來的：開發集 42 筆（1.79%）、test 34 筆（3.45%）。
+  影響（12/15 實測，開發集 beam 5）：剔除這 47 筆後，在其餘 2,299 筆上 mwft_reg 65.12%、
+  mwft2 65.16%，差 −0.04 pp，McNemar p = 1，第 5.4 節「總分持平」的結論不變。
+  這 47 筆上 mwft_reg 對 42 筆（89%）、沒看過這些式子的 mwft2 也對 40 筆（85%）
+  （由兩組 ExpRate 回推），只差 2 筆（約 0.09 pp）：這些式子本來就較常見、較好認，
+  高分主要不是因為背過。依此比例推估 test 高估約 0.2 pp（樣本只有 47 筆，數字不穩）。
+  處理：最終版維持 mwft_reg；test 主表照規格維持 986 筆，另附剔除 40 筆後（946 筆）的數字。
 
 ## 3. 模型與訓練設定
 
@@ -79,6 +96,10 @@
 | mwft | 59 | 83.48% | — | — |
 | mwft_reg | 38 | 82.13% | 74.29% | ep100 77.38%（unseen 65.31%） |
 | mwft2 | 49 | 80.09% | 71.84% | ep100 60.63%（unseen 49.39%） |
+
+mwpt2 只剔除開發集與 test 的式子，沒有剔除 CROHME val：val 有 89 筆（20.14%）的標註出現在
+mwpt2（其中 39 筆不在 CROHME train；mwpt 是 30 筆、6 筆）。mwft2 的 val 分數與挑 best epoch
+因此可能偏高，不能和其他模型的 val 直接比；開發集的比較不受影響。
 
 ### 4.3 CROHME 2014 test（986 筆）
 
@@ -157,7 +178,9 @@
 2. i5-10210U 推論時間（筆電）：
    `python -m src.train.time_inference --checkpoint <mwft_reg ep38> --data data/processed`
 3. mwft2 的「結尾多寫」筆數（`analyze_errors --compare`）。
-4. PR 合併：`feat/data-pipeline` → `feat/model-c` → `feat/train` → `feat/duo-board`。
+4. ~~剔除與 mwpt 重疊的 47 筆後重新比較~~（12/15 完成，見第 2 節）；test 評分時另附剔除 40 筆後的數字
+   （`--exclude-refs data/mathwriting/train.tsv`）。
+5. PR 合併：`feat/data-pipeline` → `feat/model-c` → `feat/train` → `feat/duo-board`。
 
 ## 8. 審查重點
 
@@ -171,4 +194,4 @@
 | Dataset | `src/data/dataset.py` | 筆跡行改成 zlib 壓縮後行為不變 |
 | 結論 | 本檔第 4、5 節 | 數字與第 2 節的評估方式是否支持第 1 節的結論；有沒有拿 test 調參 |
 
-測試：`ruff format . && ruff check . && pytest`（396 passed，雲端 CPU 版 torch）。
+測試：`ruff format . && ruff check . && pytest`（397 passed，雲端 CPU 版 torch）。

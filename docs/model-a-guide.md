@@ -1,6 +1,7 @@
 # 模型 A 開發指南（給黃茂駿與 Gemini / Antigravity）
 
-> 作者：林玄晉（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-10。
+> 作者：林玄晉（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-15。
+> 12/15 更新：共用 beam search 已完成，`generate(beam_size > 1)` 直接呼叫它（第 3 節）；A–C 都要另外跑「MathWriting 預訓練 + CROHME 微調」，步驟見 `docs/pretrain-finetune-guide.md`。
 > 規格以 repo 根目錄的 `CLAUDE.md` 為準（檔名是給 Claude Code 讀的，內容就是全組規格），本檔只說明「模型 A 要做什麼、怎麼接上現有程式」。
 
 ## 0. 給 Gemini 的指示（請先讀完再動手）
@@ -8,7 +9,7 @@
 1. 先讀 `CLAUDE.md`（全組規格）、本檔、`src/models/base.py`、`src/models/model_c.py`、`tests/test_model_c.py`、`src/train/registry.py`。模型 A 的寫法請盡量比照模型 C。
 2. 回覆使用繁體中文；程式碼、變數、技術名詞用英文。
 3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/`、`src/models/base.py`、`src/models/encoder.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請黃茂駿聯絡林玄晉，不要自己改。
-4. 只需要新增或修改這 4 個檔案：`src/models/model_a.py`（新增）、`tests/test_model_a.py`（新增）、`configs/model_a.yaml`（新增）、`src/train/registry.py`（加一行）。
+4. 只需要新增或修改這幾個檔案：`src/models/model_a.py`（新增）、`tests/test_model_a.py`（新增）、`configs/model_a.yaml`（新增）、`src/train/registry.py`（加一行）；預訓練 + 微調再加 `configs/model_a_pt.yaml`、`configs/model_a_ft.yaml`（新增）。
 5. 不要自己假設規格裡標【TBD】的項目（例如用開發集挑 best），遇到時先提醒。
 6. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
 7. import 一律從 repo 根目錄寫（`from src.models.encoder import DenseNetEncoder`），腳本用 `python -m ...` 執行；專案不打包成 package。
@@ -24,6 +25,10 @@
 | 開訓前檢查（顯存、速度、推估時數） | `python -m src.train.preflight` | 完成 |
 | 評估指標（ExpRate、≤1、≤2、SER） | `src/eval/metrics.py` | 凍結 |
 | 模型 C（Transformer decoder），可當範例 | `src/models/model_c.py` | 完成 |
+| 共用 beam search（A–C） | `src/models/beam_search.py` | 完成，模型 C 已接上 |
+| 開發集（CROHME 2016 + 2019 test，2,346 筆，比較設定用） | `python -m scripts.fetch_crohme_dev` → `python -m scripts.prepare_crohme_dev` | 完成 |
+| MathWriting 預訓練 + CROHME 微調 | `docs/pretrain-finetune-guide.md` | 模型 C 開發集 42.63% → 65.60% |
+| 單一 checkpoint 評分、錯誤分析 | `python -m src.train.score_checkpoint`、`python -m scripts.analyze_errors` | 完成 |
 
 **模型 A 只要寫 decoder 和 `generate`**。encoder、loss、optimizer、資料讀取、存檔、挑 best 都由框架處理。
 
@@ -86,7 +91,7 @@ decoder 的超參數。建議先用下面這組基準設定，跑通後再調整
 A 唯一能看到影像的管道就是固定的 `c`。這是「無 attention」的本質，也是報告要比較的重點。
 
 ### 給共用 beam search 的單步介面（和模型 C 相同）
-張立璿會寫一份 A–C 共用的 beam search（預計 12/14）。模型 A 也要提供這兩個方法，格式和模型 C 完全一致：
+A–C 共用的 beam search 已經寫好（`src/models/beam_search.py`），它只透過這兩個方法使用模型。模型 A 也要提供這兩個方法，格式和模型 C 完全一致：
 
 ```python
 def encode(self, img, img_mask) -> tuple[Tensor, Tensor]:
@@ -100,7 +105,7 @@ def next_token_logprobs(self, prefix, memory, memory_mask) -> Tensor:
     每一步重新跑整段 prefix 即可（最長 200 個 token，GRU 很快），不需要快取 hidden state。"""
 ```
 
-`generate` 先只做 greedy（`beam_size=1`），`beam_size > 1` 時拋 `NotImplementedError`，跟模型 C 一樣，等共用 beam search 完成後再接上。greedy 的寫法可以直接參考 `TransformerRecognizer.generate`。
+`generate` 自己實作 greedy（`beam_size=1`）；`beam_size > 1` 時呼叫共用的 `beam_search(self, img, img_mask, beam_size=beam_size, max_len=max_len)`，`beam_size < 1` 拋 `ValueError`。整段寫法直接照抄 `TransformerRecognizer.generate`（`docs/pretrain-finetune-guide.md` 第 3 節也有範例）。
 
 ### 檔案骨架
 
@@ -177,7 +182,8 @@ data:
 | `test_memory_padding_is_ignored` | 同一張圖右邊多補 padding（mask 標 True），logits 不變。用來驗證 masked pooling 寫對了 |
 | `test_next_token_logprobs` | 與 `forward` 最後一步的 log_softmax 一致；`<pad> <sos> <unk>` 是 -inf |
 | `test_generate_greedy_respects_max_len` | 輸出不超過 `max_len`，不含特殊 token |
-| `test_beam_search_not_yet_available` | `beam_size=2` 拋 `NotImplementedError` |
+| `test_beam1_matches_greedy` | `generate(beam_size=1)` 與 `beam_search(model, ..., beam_size=1)` 結果相同（寫法參考 `tests/test_beam_search.py`） |
+| `test_overfits_two_samples` 加 beam | overfit 後 `generate(beam_size=5)` 也要全對 |
 | `test_from_config` / `test_default_config_matches_yaml` | 從 `configs/model_a.yaml` 建得起來 |
 | `test_overfits_two_samples` | 兩張隨機圖、兩個不同標註，訓練約 150 步後 `generate` 要完全答對（建議架構的原型實測 100 步全對）。**這是最重要的測試**：證明 encoder → decoder → loss → generate 整條管線是通的 |
 
@@ -202,6 +208,7 @@ overfit 測試在訓練前，建議把**所有** `nn.Dropout` 的 `p` 設成 0�
    python -m src.train.train --config configs/model_a.yaml --out <輸出資料夾>
    ```
    中斷了就在同一行加 `--resume`，結果和一次跑完完全相同。
+6. 照 `docs/pretrain-finetune-guide.md` 做 MathWriting 預訓練 + CROHME 微調（主表的第二組結果）。
 
 ## 6. 在 Google Colab 上訓練
 

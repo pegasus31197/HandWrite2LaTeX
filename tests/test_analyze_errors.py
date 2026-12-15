@@ -112,3 +112,13 @@ def test_extra_tail():
     r = analyze([Sample("a", "y>x", "y>x>x"), Sample("b", "x^{2}", "x")])
     assert r["extra_tail"] == 1 and r["early_stop"] == 1
     assert "結尾多寫（該停沒停）：1 筆" in format_report(r)
+
+
+def test_exclude_refs(tmp_path, capsys):
+    a = write_tsv(tmp_path / "a.tsv", SAMPLES)
+    b = write_tsv(tmp_path / "b.tsv", [(i, r, r) for i, r, _ in SAMPLES])
+    pre = write_tsv(tmp_path / "pre.tsv", [("p1", "x^{2}"), ("p2", "a+b")])
+    assert main([str(a), "--compare", str(b), "--exclude-refs", str(pre)]) == 0
+    out = capsys.readouterr().out
+    assert "的 3 筆，只分析其餘 2 筆" in out and "筆數 2｜ExpRate 50.00%" in out
+    assert "都對 1｜只有 A 對 0｜只有 B 對 1｜都錯 0" in out

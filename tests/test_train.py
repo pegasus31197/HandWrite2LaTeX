@@ -122,6 +122,16 @@ def test_mathwriting_configs_share_model():
     assert {k for k in ft2["train"] if ft2["train"][k] != reg["train"][k]} == {"init_from"}
     assert ft2["data"]["root"] == reg["data"]["root"]
     assert ft2["data"]["name"] not in (reg["data"]["name"], ft["data"]["name"])
+    # A–C 共用做法（乾淨版）：預訓練只差資料，微調只差 init_from 與 data.name
+    pt_c = load_config("configs/model_c_pt.yaml")
+    ft_c = load_config("configs/model_c_ft.yaml")
+    assert pt_c["model"] == ft_c["model"] == base["model"]
+    assert pt_c["train"] == pre["train"]
+    assert pt_c["data"]["root"] == "data/mathwriting_clean"
+    assert pt_c["data"]["val_root"] == pre["data"]["val_root"]
+    assert ft_c["train"]["init_from"] == "runs/c_pt/last.pt"
+    assert {k for k in ft_c["train"] if ft_c["train"][k] != reg["train"][k]} == {"init_from"}
+    assert ft_c["data"]["root"] == reg["data"]["root"]
 
 
 def test_build_model_unknown():
@@ -200,6 +210,19 @@ def test_train_outputs_and_resume_matches_uninterrupted(processed, tmp_path):
         json.loads(line) for line in (split / "metrics.jsonl").read_text().splitlines()
     ]
     assert [r["loss"] for r in split_records] == [r["loss"] for r in records]
+
+
+def test_resume_matches_uninterrupted_with_workers(processed, tmp_path):
+    # 線上增強的亂數在 DataLoader worker 裡：worker 跨 epoch 沿用時，續訓重建 worker 後
+    # 增強與打亂順序都會和一次跑完不同
+    config = write_config(tmp_path / "c.yaml", processed, num_workers=2)
+    full, split = tmp_path / "full", tmp_path / "split"
+    train(config, full, device="cpu")
+    train(config, split, device="cpu", stop_after=2)
+    train(config, split, device="cpu", resume=True)
+    a, b = checkpoint.load(full / "last.pt"), checkpoint.load(split / "last.pt")
+    for k, v in a["model"].items():
+        assert torch.equal(v, b["model"][k]), k
 
 
 def test_resume_rejects_changed_model(processed, tmp_path):
