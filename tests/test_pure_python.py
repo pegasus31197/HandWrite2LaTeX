@@ -21,6 +21,7 @@ MODULES = [
     "scripts.prepare_crohme",
     "scripts.prepare_crohme_dev",
     "scripts.prepare_mathwriting",
+    "scripts.seen_overlap",
 ]
 
 
