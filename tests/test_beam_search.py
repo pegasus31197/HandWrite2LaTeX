@@ -129,6 +129,99 @@ def test_stops_only_when_unfinished_cannot_catch_up(vocab):
         assert beam_search(model, img, mask, beam_size=k) == ["x ^ { 2 }"]
 
 
+def test_does_not_stop_before_longer_sequence_overtakes(vocab):
+    """長度正規化後，平均分數接上有把握的 token 會上升：不能在已完成的候選暫時領先時就停。
+
+    第 2 步：「a <eos>」平均 ln 0.5 ≈ -0.693，「a c」平均 ≈ -0.746（暫時落後）；
+    「a c d <eos>」平均 ≈ -0.378，比「a」好。舊版的停止條件在第 2 步就停、回傳「a」。
+    """
+    table = {
+        (): {"a": 0.5, "<eos>": 0.3, "b": 0.2},
+        ("a",): {"<eos>": 0.5, "c": 0.45, "2": 0.05},
+        ("a", "c"): {"d": 0.99, "<eos>": 0.01},
+        ("a", "c", "d"): {"<eos>": 0.99, "e": 0.01},
+    }
+    model = TableModel(vocab, [table])
+    img, mask = one_image()
+    memory, memory_mask = model.encode(img, mask)
+    for k in (2, 3, 5):
+        ids, score = beam_search_ids(model, memory, memory_mask, beam_size=k)
+        assert vocab.decode(ids) == ["a", "c", "d"]
+        assert score == pytest.approx(math.log(0.5 * 0.45 * 0.99 * 0.99) / 4)
+        assert score > math.log(0.5)  # 確實比「a」好
+
+
+class RandomModel:
+    """假模型：每個前綴的下一個 token 分布由前綴決定（固定 seed），只有少數 token 可能出現。"""
+
+    def __init__(self, vocab, seed, n_tokens=4, eos_bias=0.0):
+        self.vocab = vocab
+        self.seed = seed
+        self.n_tokens = n_tokens
+        self.eos_bias = eos_bias
+
+    def encode(self, img, img_mask):
+        return torch.zeros(img.shape[0], 1, 1), torch.zeros(img.shape[0], 1, dtype=torch.bool)
+
+    def next_token_logprobs(self, prefix, memory, memory_mask):
+        out = torch.full((prefix.shape[0], len(self.vocab)), float("-inf"))
+        for n, row in enumerate(prefix.tolist()):
+            g = torch.Generator().manual_seed(hash((self.seed, *row)) % 2**31)
+            tokens = [EOS_ID, *range(4, 4 + self.n_tokens)]
+            logits = torch.randn(len(tokens), generator=g) * 2
+            logits[0] += self.eos_bias
+            out[n, tokens] = torch.log_softmax(logits, dim=0)
+        return out
+
+
+def reference_beam(model, memory, memory_mask, beam_size, max_len):
+    """照 HF ``BeamHypotheses``（early_stopping=False、length_penalty=1）逐行改寫的參考實作。"""
+    seqs, sums = [[SOS_ID]], [0.0]
+    hyps: list[tuple[float, list[int]]] = []
+    for step in range(1, max_len + 1):
+        logp = model.next_token_logprobs(
+            torch.tensor(seqs), memory.expand(len(seqs), -1, -1), memory_mask.expand(len(seqs), -1)
+        )
+        total = (torch.tensor(sums)[:, None] + logp).flatten()
+        top_s, top_i = total.topk(min(2 * beam_size, total.numel()))
+        new_seqs, new_sums = [], []
+        for rank, (s, idx) in enumerate(zip(top_s.tolist(), top_i.tolist(), strict=True)):
+            if s == float("-inf") or len(new_seqs) == beam_size:
+                break
+            row, tok = divmod(idx, logp.shape[1])
+            if tok == EOS_ID:
+                if rank < beam_size:  # BeamHypotheses.add：滿了就淘汰最差的
+                    hyps.append((s / step, seqs[row][1:] + [EOS_ID]))
+                    hyps.sort(key=lambda h: -h[0])
+                    del hyps[beam_size:]
+            else:
+                new_seqs.append(seqs[row] + [tok])
+                new_sums.append(s)
+        if not new_seqs:
+            break
+        # BeamHypotheses.is_done
+        if len(hyps) >= beam_size and hyps[-1][0] >= top_s.max().item() / step:
+            break
+        seqs, sums = new_seqs, new_sums
+    else:
+        if not hyps:
+            best = max(range(len(seqs)), key=lambda i: sums[i])
+            return seqs[best][1:], sums[best] / (len(seqs[best]) - 1)
+    return hyps[0][1], hyps[0][0]
+
+
+@pytest.mark.parametrize("eos_bias", [-1.0, 0.0, 1.0])
+def test_matches_hf_reference_on_random_models(vocab, eos_bias):
+    img, mask = one_image()
+    for seed in range(60):
+        model = RandomModel(vocab, seed, eos_bias=eos_bias)
+        memory, memory_mask = model.encode(img, mask)
+        for k in (1, 2, 3, 5):
+            ids, score = beam_search_ids(model, memory, memory_mask, beam_size=k, max_len=8)
+            ref_ids, ref_score = reference_beam(model, memory, memory_mask, k, 8)
+            assert (ids, score) == (ref_ids, pytest.approx(ref_score)), (seed, k)
+
+
 def test_max_len_without_eos_returns_best_unfinished(vocab):
     # 永遠不產生 <eos>：到 max_len 時回傳目前最好的未完成候選
     model = TableModel(vocab, [{}], default={"x": 0.7, "y": 0.3})
