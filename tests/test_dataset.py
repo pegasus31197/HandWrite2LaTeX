@@ -98,3 +98,11 @@ def test_dataloader_with_workers(processed, vocab):
     loader = torch.utils.data.DataLoader(ds, batch_size=8, collate_fn=collate, num_workers=2)
     batches = list(loader)
     assert sum(len(bt["ids"]) for bt in batches) == len(ds)
+
+
+def test_line_id():
+    from src.data.dataset import _line_id
+
+    assert _line_id('{"id":"ab_1","ink":[[1,2]]}\n') == "ab_1"
+    assert _line_id('{"ink":[[1,2]],"id":"x"}') == "x"  # 順序不同時解析整行
+    assert _line_id('{"id":"a\\"b","ink":[]}') == 'a"b'

@@ -27,14 +27,28 @@ NCUE 深度學習期末專題，4 人。
   - 來源：TC-11 已無法連線，改從 [Zenodo 的 ICDAR 2023 CROHME 套件](https://zenodo.org/records/8428035)（CC BY-NC-SA 3.0）的 `INKML/train/CROHME2019/` 取出。`python -m scripts.fetch_crohme` 只下載需要的約 30 MB，放到 `data/raw/crohme2014/{train,test}/`。
   - 取哪些檔由 `scripts/crohme2014/{train,test}_ids.txt` 決定：test 為套件內 `listTestInkml.txt` 的 986 筆；train 8,834 筆（官方 8,836，套件缺 `MfrDB0104` 等 2 筆）。
   - 切法：train 依 id 排序後用 `random.Random(42)` 打亂，前 `round(N × 0.05)` 筆為 val（val 442、train 8,392）。
-- 輔助資料：MathWriting 官方 InkML（CC BY-NC-SA 4.0），只用於預訓練實驗；使用 normalizedLabel。依序過濾：
+- 輔助資料：MathWriting 官方 InkML（CC BY-NC-SA 4.0），只用於預訓練（A–C 的第二組結果，見「訓練」）；使用 normalizedLabel。依序過濾：
   1. 只保留 `tokenize(normalize(normalizedLabel))`（之後同樣移除冗餘括號）的 token 全部在 vocab.txt 內的樣本。
   2. 剔除與 CROHME 寫法衝突的樣本（normalizedLabel 把 `\sin` 寫成 `sin`、把省略號展開），符合任一條就剔除：
      - 原始 `label` 經 normalize 後含有任一函數指令（`FUNCTION_NAMES` 的 32 個，例如 `\sin`）
      - normalizedLabel 含有前後不接字母的函數名純字母（例如 `sin x`）
      - normalizedLabel 含有 `...` 或 `\cdot\cdot\cdot`
   - 參考數字（以 WAP 版 CROHME 標註估計的 vocab；與凍結的 vocab.txt token 集合相同）：train 通過第 1 步 112,203 筆，第 2 步剔除 9,854 筆，剩 102,349 筆。
+  - 乾淨版（12/15 加入，A–C 共用的預訓練資料）：上述兩步之後，再剔除標註與開發集（`data/crohme_dev/val.tsv`）或 CROHME 2014 test 任一筆相同的樣本，輸出 `data/mathwriting_clean/`。
+    - 產生方式：`python -m scripts.prepare_mathwriting --out data/mathwriting_clean --no-png --exclude-tsv data/crohme_dev/val.tsv data/processed/test.tsv`。
+    - 參考數字：剔除 498 筆（75 種式子），剩 101,851 筆、23,712 種式子。
+    - 原因：未剔除的版本（`data/mathwriting/`）有開發集 47 筆（2.0%）、test 40 筆（4.1%）的式子出現在預訓練資料，會高估分數。
   - 不使用 HF `deepcopy/MathWriting-human`：它的 `latex` 欄就是 normalizedLabel，影像是已加過擾動的 JPEG。
+  - mwpt2（12/14 加入，只用於模型 C 的預訓練實驗；vocab 不變）：上述規則另外改三處，輸出 `data/mathwriting2/`。
+    - 使用 train、valid、test、synthetic 四個 split（synthetic 是官方用人寫符號拼成的合成筆跡）。
+    - 第 2 步剔除的樣本改用原始 `label`（保有 `\sin`、`\ldots`），strict normalize + 移除冗餘括號後 token 全部在 vocab.txt 內、且不超過 199 個就保留。
+    - 標註與開發集（`data/crohme_dev/val.tsv`）或 CROHME 2014 test 任一筆相同的樣本剔除。
+    - 參考數字：649,196 筆 InkML，通過第 1 步 314,446 筆；第 2 步衝突 39,632 筆，救回 29,132 筆；與開發集／test 相同剔除 874 筆；剩 303,072 筆（train 109,690、valid 6,145、test 3,646、synthetic 183,591），213,910 種式子。
+- 開發集（12/10 加入）：CROHME 2016 test（1,147 筆）+ CROHME 2019 test（1,199 筆），取自同一個 Zenodo 套件的 `INKML/val/CROHME2016_test/`、`INKML/test/CROHME2019_test/`。只用來比較設定（超參數、訓練方式），不進訓練；主表的 test 仍是 CROHME 2014 test。
+  - 原因：CROHME val 只有 442 筆、約 45% 的標註在 train 出現過；開發集是新的書寫者與式子（標註出現在 train 的只有 0.9%），合計 2,346 筆，ExpRate 的 95% 信賴區間約 ±2 pp（val 未見過的式子 245 筆約 ±6 pp）。
+  - 處理規則與 CROHME 2014 test 相同（不套修正表、不剔除）；實測 0 筆不合法、0 OOV、最長 108 token。
+  - 產生方式：`python -m scripts.fetch_crohme_dev` → `python -m scripts.prepare_crohme_dev`，輸出 `data/crohme_dev/`（與 `data/processed` 同格式，split 名稱為 `val`）。
+  - 每個 epoch 用開發集挑 best（`data.val_root: data/crohme_dev`）【TBD】：要 A–C 一致，待組內決定；在此之前挑 best 仍用 CROHME val。
 - 長度：train / val 樣本的 token 數 > 199（加上 `<eos>` 超過 `max_len`）時剔除；CROHME train 實測 0 筆（最長 96）。test 一律不剔除（見「評估」）。
 - 渲染（唯一實作：`src/data/render.py`）：InkML → 灰階 PNG，黑底白字（0 = 背景），筆畫寬 3 px，等比例縮放至高 ≤128、寬 ≤1024，四周 padding 8 px。
   - 固定高度：筆跡內容縮放到高 100 px；太寬時改以內容寬 1008 px 為上限。未增強時影像高 116。
@@ -100,6 +114,8 @@ NCUE 深度學習期末專題，4 人。
   - A–C 各自建立一份、從頭訓練（不用 ImageNet 權重），程式與超參數相同，不在各模型 config 裡改；位置編碼、降維、pooling 由各 decoder 處理。A–C 開訓後視同凍結。
   - 量顯存與速度：`python -m src.models.encoder`（GPU 上量 128 × 1024 各 batch size 的峰值顯存；CPU 上量推論時間）。
 - A：GRU decoder（無 attention）；B：GRU + attention（需能輸出熱力圖）；C：Transformer decoder；D：`microsoft/trocr-small-handwritten` 微調。
+- 共用 beam search（A–C，12/15 公開）：`src/models/beam_search.py` 的 `beam_search(model, img, img_mask, beam_size, max_len)`，只透過模型的 `encode(img, img_mask) -> (memory, memory_mask)` 與 `next_token_logprobs(prefix, memory, memory_mask) -> (N, V)` 使用模型。A–C 的 `generate` 在 `beam_size > 1` 時呼叫它。
+  - 分數 = log-prob 總和 ÷ 長度（含 `<eos>`）；每步 `<eos>` 只收前 `beam_size` 名；已完成的候選只留分數最高的 `beam_size` 條，湊滿且其中最差的 ≥ 這一步最高的 log-prob 總和 ÷ 目前長度時停止（同 HuggingFace `early_stopping=False`；12/15 修正：舊版只比最好的一條，會在更好的長序列走完前就停）。
 - 統一介面（`src/models/base.py`）：
 
 ```python
@@ -121,7 +137,23 @@ class Recognizer(nn.Module):
 - Python 3.11、PyTorch 2.11.0（cu128 wheel 的最後一版）；套件版本鎖在 `requirements.txt`。
 - seed=42、AMP、YAML config、TensorBoard 紀錄。
 - 以 val ExpRate 選 best checkpoint；命名格式 `{model}_{data}_ep{N}_exp{val}.pt`，放在共享 Drive。
-- 【TBD】公平比較的訓練預算：A–C 相同 epoch 數，或相同 GPU 時數。
+- 共用訓練框架（負責：林玄晉）：`python -m src.train.train --config configs/model_{a,b,c}.yaml --out <輸出資料夾>`，中斷後加 `--resume` 續訓。
+  - 設定檔三個區段：`model`（`name` 對應 `src/train/registry.py` 的 `MODEL_BUILDERS`）、`train`、`data`；沒寫的鍵用 `src/train/train.py` 的預設值，打錯的鍵會報錯。
+  - AdamW；線性 warmup 後 cosine 降到 `lr × min_lr_ratio`；CUDA 上 fp16 autocast + GradScaler，loss 以 float32 計算；grad clip 1.0。
+  - 每個 epoch 用 val 跑 greedy `generate`、以 `src/eval/metrics.py` 算 ExpRate 挑 best（同分看 SER）。`{exp}` 為 val ExpRate 的百分比、小數兩位（如 `c_crohme_ep37_exp43.21.pt`）。
+  - checkpoint 只含 tensor 與基本型別，可用 `torch.load(weights_only=True)` 載入；best 檔只有 `model`（state_dict）、`config`、`epoch`、`val`。
+  - val 另外記錄 `unseen_*`：只算標註沒出現在這次 train 的樣本（CROHME val 約 45% 的標註在 train 出現過，整體 val 會高估）。只供參考，不影響挑 best。
+  - 預訓練 → 微調：`train.init_from`（先載入另一個 checkpoint 的權重）、`data.val_root`（val 從另一個資料夾讀）。
+  - 快速評分：`python -m src.train.score_checkpoint --checkpoint <pt> --split test`（greedy；輸出 `id\tref\tpred` 的 tsv、依長度分組與 unseen 指標）。開發集：`--data data/crohme_dev --split val`。
+  - 正則化選項（預設關閉）：`train.label_smoothing`、`train.decay_norm_bias_embedding: false`（norm、bias、embedding 不做 weight decay）、`train.ema_decay`（val、best 檔用權重的指數移動平均；`last.pt` 另存 `ema`）。
+- MathWriting 預訓練（模型 C 的早期實驗；`data/mathwriting/` 未剔除開發集／test 的式子，正式結果改用乾淨版）：`python -m scripts.fetch_mathwriting` → `python -m scripts.prepare_mathwriting`（輸出 `data/mathwriting/`，與 `data/processed` 同格式）→ `configs/model_c_mwpt.yaml` 預訓練 → `configs/model_c_mwft.yaml` 在 CROHME 微調；`configs/model_c_mwft_reg.yaml` 是同樣的微調加上正則化組合（label smoothing 0.1、weight decay 0.05、EMA 0.999），用開發集比較。
+  - mwpt2：`python -m scripts.prepare_mathwriting --out data/mathwriting2 --no-png --splits train valid test synthetic --recover-label --exclude-tsv data/crohme_dev/val.tsv data/processed/test.tsv` → `configs/model_c_mwpt2.yaml`（10 epoch）→ `configs/model_c_mwft2.yaml`（除了 `init_from`、`data.name` 與 mwft_reg 相同），用開發集與 mwft_reg 比較。
+- 公平比較的訓練預算（12/13 決定，12/15 加第二組）：A–C 都做以下兩組，各自以 val ExpRate 挑 best。相同 epoch 數，不用相同 GPU 時數（同設定下 Colab T4 每步約為 RTX 5070 的 2.7 倍時間）。
+  1. 只用 CROHME：200 個 epoch。
+  2. 預訓練 + 微調（12/15 決定，步驟見 `docs/pretrain-finetune-guide.md`）：
+     - 預訓練：`data/mathwriting_clean` 20 個 epoch，`warmup_steps` 2000，其餘同第 1 組；`data.val_root: data/processed`。
+     - 微調：CROHME 100 個 epoch，`init_from` 預訓練的 `last.pt`；lr = 預訓練的 1/3、`warmup_steps` 500、`label_smoothing` 0.1、`weight_decay` 0.05、`decay_norm_bias_embedding: false`、`ema_decay` 0.999。
+     - `model` 區段兩階段相同，與第 1 組也相同。模型 C：`configs/model_c_pt.yaml` → `configs/model_c_ft.yaml`。
 
 ## 評估【凍結】（唯一實作：`src/eval/metrics.py`）
 - 流程：預測與標註都先 normalize（`strict=False`），再 tokenize，再比較；模型 D 的輸出也走同一流程。
@@ -132,7 +164,7 @@ class Recognizer(nn.Module):
 - 指標一律回傳 0–1 的小數，顯示時再乘 100。preds 與 refs 長度不同、為空，或標註 token 總數為 0 時拋 `ValueError`。
 - test 一律不剔除樣本，分母固定 986。超過 `max_len` 的樣本（test 有 1 筆 204 token：`505_em_51`）照算，必然算錯。
 - 推論時間：i5-10210U、batch=1、beam=5、`torch.set_num_threads(4)`；先 warm-up 10 筆，只計 `generate()`，取 test set 平均。
-- 主表用 beam=5；另附 greedy。
+- 主表用 beam=5；另附 greedy。A–C 各列兩組（只用 CROHME／預訓練 + 微調，見「訓練」），D 列一組。
 - 目標：ExpRate ≥35%、≤2 ≥55%、SER <15%、推論 <500 ms。
 
 ## Repo 結構

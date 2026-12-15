@@ -11,6 +11,7 @@
 
 import gzip
 import json
+import zlib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,16 @@ def image_to_tensor(img: Image.Image) -> Tensor:
     return data.view(1, img.height, img.width).float().div_(255.0)
 
 
+def _line_id(line: str) -> str:
+    """筆跡檔一行的 id；本專案寫出的行以 ``{"id":"...`` 開頭，不用解析整行 JSON。"""
+    prefix = '{"id":"'
+    if line.startswith(prefix):
+        end = line.find('"', len(prefix))
+        if end > 0 and "\\" not in line[len(prefix) : end]:
+            return line[len(prefix) : end]
+    return json.loads(line)["id"]
+
+
 class CrohmeDataset(Dataset):
     """一個 split 的樣本。
 
@@ -80,13 +91,15 @@ class CrohmeDataset(Dataset):
         self.augment = augment
         self.transform = transform
         self.rows = read_tsv(self.root / f"{split}.tsv")
-        self._ink_lines: dict[str, str] = {}
+        # 每行筆跡以 zlib 壓縮存放：mwpt2 的筆跡展開後約 1.7 GB，Windows 的每個 DataLoader
+        # worker 都會複製一份；壓縮後約為 1/3，取樣時解壓每筆只要幾十 µs。
+        self._ink_lines: dict[str, bytes] = {}
         if augment:
             # 只存每行的原始字串，取樣時才解析，避免把整份筆跡展開成 Python 物件。
             with gzip.open(self.root / f"{split}_ink.jsonl.gz", "rt", encoding="utf-8") as f:
                 for line in f:
                     if line.strip():
-                        self._ink_lines[json.loads(line)["id"]] = line
+                        self._ink_lines[_line_id(line)] = zlib.compress(line.encode("utf-8"), 1)
             missing = [i for i, _ in self.rows if i not in self._ink_lines]
             if missing:
                 raise ValueError(f"{split}_ink.jsonl.gz 缺少 {len(missing)} 筆，例如 {missing[0]}")
@@ -97,7 +110,7 @@ class CrohmeDataset(Dataset):
     def load_image(self, index: int) -> Image.Image:
         sample_id, _ = self.rows[index]
         if self.augment:
-            _, ink = parse_ink_line(self._ink_lines[sample_id])
+            _, ink = parse_ink_line(zlib.decompress(self._ink_lines[sample_id]).decode("utf-8"))
             return render(ink, random_augment())
         with Image.open(self.root / self.split / f"{sample_id}.png") as img:
             return img.convert("L")
