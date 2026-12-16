@@ -11,8 +11,8 @@
 | 模型 C（開發集 2,346 筆） | ExpRate | SER |
 |---|---|---|
 | 只用 CROHME，200 epoch，greedy | 42.63% | 19.12% |
-| 預訓練 20 epoch + 微調，greedy | 64.32% | 7.92% |
-| 同上，beam 5 | **65.39%** | **7.55%** |
+| 乾淨版預訓練 20 epoch + 微調，greedy | 63.60% | 7.86% |
+| 同上，beam 5 | **64.45%** | **7.68%** |
 
 主表 A–C 各列兩組（12/15 決定）：
 
@@ -161,7 +161,7 @@ def generate(self, img, img_mask, beam_size=5, max_len=200):
 ## 6. 參考數字與時程
 
 - `data/mathwriting_clean`：101,851 筆、23,712 種式子（MathWriting 人寫 train 通過 vocab 與寫法過濾 102,349 筆，再剔除與開發集／test 相同的 498 筆）。
-- 模型 C：預訓練 + 微調在 RTX 5070 約 4.5 h；開發集 beam 5 為 65.39%（舊版資料、12/15 修正後的 beam；乾淨版重跑中）。
+- 模型 C：預訓練 + 微調在 RTX 5070 約 4.5 h；開發集 beam 5 為 64.45%、CROHME 2014 test 為 64.81%（乾淨版，12/16；細節見 `docs/model-c-results.md`）。
 - 建議時程：12/16 前準備好資料與兩個設定檔、接上 beam search；12/22 前跑完預訓練與微調；
   12/23 前回報開發集分數（greedy、beam 5）給林玄晉。
 
