@@ -14,6 +14,12 @@ from src.data.vocab import Vocab
 __all__ = ["MODEL_BUILDERS", "build_model"]
 
 
+def _build_b(config: dict[str, Any], vocab: Vocab) -> nn.Module:
+    from src.models.model_b import AttentionGRURecognizer
+
+    return AttentionGRURecognizer.from_config(config, vocab)
+
+
 def _build_c(config: dict[str, Any], vocab: Vocab) -> nn.Module:
     from src.models.model_c import TransformerRecognizer
 
@@ -21,6 +27,7 @@ def _build_c(config: dict[str, Any], vocab: Vocab) -> nn.Module:
 
 
 MODEL_BUILDERS: dict[str, Callable[[dict[str, Any], Vocab], nn.Module]] = {
+    "b": _build_b,
     "c": _build_c,
 }
 
