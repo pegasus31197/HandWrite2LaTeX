@@ -1,6 +1,6 @@
 # HandWrite2LaTeX
 
-手寫數學式辨識（Handwritten Math → LaTeX）。NCUE 深度學習期末專題。規格見 [CLAUDE.md](CLAUDE.md)。
+手寫數學式辨識（Handwritten Math → LaTeX）。規格見 [CLAUDE.md](CLAUDE.md)。
 
 ## 安裝
 
@@ -50,11 +50,97 @@ python -m scripts.inventory_labels path/to/crohme/train path/to/crohme/test
 python -m scripts.prepare_crohme --train data/raw/crohme2014/train --test data/raw/crohme2014/test
 ```
 
+下載並產生開發集 `data/crohme_dev/`（CROHME 2016 + 2019 test，共 2,346 筆；只用來比較設定，不進訓練；下載約 30 秒、轉換約 20 秒）：
+
+```bash
+python -m scripts.fetch_crohme_dev
+```
+
+```bash
+python -m scripts.prepare_crohme_dev
+```
+
 從 `data/processed/train.tsv` 產生 `vocab.txt`（已凍結，repo 內已有；已存在時要加 `--force`）：
 
 ```bash
 python -m scripts.build_vocab --input data/processed/train.tsv --output vocab.txt
 ```
+
+## 訓練（A–C 共用框架）
+
+開訓前先在要訓練的機器上跑一次檢查（環境、資料筆數、各 batch size 的顯存與速度、推估總時數），把最後的摘要貼給框架負責人：
+
+```bash
+python -m src.train.preflight --config configs/model_c.yaml
+```
+
+```bash
+python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
+```
+
+- 中斷後（例如 Colab 斷線）重跑同一行加 `--resume`，從 `runs/c_crohme/last.pt` 接著訓練，結果與一次跑完相同。
+- `--stop-after N`：這次只跑 N 個 epoch 就存檔結束，之後用 `--resume` 接著跑。
+- 試跑：`--subset 64 --epochs 2`（只用前 64 筆）。
+- 輸出：`last.pt`（續訓用）、`{model}_{data}_ep{N}_exp{val}.pt`（val ExpRate 最佳，只留一份）、`metrics.jsonl`、`tb/`（`tensorboard --logdir runs`）。
+- 在 Colab 上把 `--out` 指到 Google Drive（例如 `/content/drive/MyDrive/hw2latex/runs/c_crohme`）。
+- 接上新模型：在 `src/train/registry.py` 的 `MODEL_BUILDERS` 加一行，設定檔寫 `model.name`。
+- 每個 epoch 的 val 另外印出 `unseen`：只算標註沒出現在 train 的 val 樣本，比整體 val 更接近 test。
+
+訓練完用 test 評分（greedy；依長度分組，並輸出每筆預測的 tsv）：
+
+```bash
+python -m src.train.score_checkpoint --checkpoint runs/c_crohme/c_crohme_ep171_exp76.47.pt
+```
+
+比較不同設定時用開發集（不要用 test 調參）：
+
+```bash
+python -m src.train.score_checkpoint --checkpoint runs/c_crohme/last.pt --data data/crohme_dev --split val
+```
+
+正則化選項（設定檔的 `train` 區段，預設全部關閉）：
+
+- `label_smoothing: 0.1`
+- `weight_decay: 0.05` 搭配 `decay_norm_bias_embedding: false`：LayerNorm / BatchNorm、bias、embedding 不做 weight decay。
+- `ema_decay: 0.999`：val 與 best 檔改用權重的指數移動平均；`last.pt` 另存 `ema`，`score_checkpoint` 與 `init_from` 遇到時會改用它。
+
+### MathWriting 預訓練（模型 C 的實驗）
+
+下載 MathWriting 官方資料集（2.9 GB，中斷可續傳；不用解壓）：
+
+```bash
+python -m scripts.fetch_mathwriting
+```
+
+轉成與 CROHME 相同格式的 `data/mathwriting/`（照 CLAUDE.md 的兩步過濾，保留 102,349 筆；4 核心約 4 分鐘）：
+
+```bash
+python -m scripts.prepare_mathwriting
+```
+
+預訓練（約 10 萬筆 × 20 epoch），再用 CROHME 微調（從 `runs/c_mwpt/last.pt` 開始）：
+
+```bash
+python -m src.train.train --config configs/model_c_mwpt.yaml --out runs/c_mwpt
+```
+
+```bash
+python -m src.train.train --config configs/model_c_mwft.yaml --out runs/c_mwft
+```
+
+同樣的微調加上正則化組合（與上一行比較）：
+
+```bash
+python -m src.train.train --config configs/model_c_mwft_reg.yaml --out runs/c_mwft_reg
+```
+
+Windows 上每個 DataLoader worker 會各複製一份約 500 MB 的筆跡資料（4 個 worker 共約 2.5 GB 記憶體）。
+
+Windows 上長時間訓練：
+
+- 插電，並把「設定 → 系統 → 電源 → 睡眠」設成「永不」，電腦睡著訓練就會中斷（中斷了就加 `--resume` 接著跑）。
+- 同時把輸出存成檔案：`python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme 2>&1 | Tee-Object -FilePath runs/c_crohme.log`
+- 另開一個終端機看曲線：`tensorboard --logdir runs`，瀏覽器開 http://localhost:6006
 
 ## Demo：Zenbook Duo 書寫板
 

@@ -10,18 +10,26 @@
   ``prefix`` 以 ``<sos>`` 開頭，回傳下一個 token 的 log-prob；不可能產生的 token 為 -inf。
 - ``model.vocab.decode(ids)``：id 轉回 token（去掉特殊 token）。
 
-規則（與 HF transformers 的 beam search 相同，``early_stopping=False``）：
+規則（搜尋與停止條件同 HF transformers 的 beam search，``early_stopping=False``、
+``length_penalty=1``）：
 
 - 整個 batch 只 encode 一次（與 greedy 相同），之後每張圖各自做 beam。
 - 每一步從所有「候選 × 下一個 token」裡依 log-prob 總和由大到小取前 ``2 × beam_size`` 個：
   產生 ``<eos>`` 的移到「已完成」（只收排名在前 ``beam_size`` 的；排名更後面的多半是模型很
   有把握時混進來的雜訊），其餘依序補滿 ``beam_size`` 條未完成的候選。
 - **長度正規化**：分數 = log-prob 總和 ÷ 產生的 token 數（含 ``<eos>``），用來在已完成的候選
-  之間挑最好的；同一步的候選長度相同，所以搜尋過程只比總和。
-- 停止：最好的已完成分數 ≥ 未完成候選目前的最高平均分數（再接下去通常只會更低），或產生的
-  token 數到 ``max_len``（含 ``<eos>``）。不能用「已完成的候選湊滿 ``beam_size`` 條就停」：
-  模型很有把握時，雜訊候選會先湊滿，正確的長序列還沒走完就被丟掉。
-- 到 ``max_len`` 都沒有完成的候選時，回傳未完成候選中分數（同樣正規化）最高的那條。
+  之間挑最好的；同一步的候選長度相同，所以搜尋過程只比總和。已完成的候選只保留分數最高的
+  ``beam_size`` 條（同 HF 的 ``BeamHypotheses``）。
+- 停止（同 HF 的 ``is_done``）：已完成的候選湊滿 ``beam_size`` 條，**而且**其中最差的分數
+  ≥ 這一步最高的總和 ÷ 目前長度；或產生的 token 數到 ``max_len``（含 ``<eos>``）。
+  兩個條件都不能省：
+  - 只看「湊滿 ``beam_size`` 條」：模型很有把握時，雜訊候選會先湊滿，正確的長序列還沒走完
+    就被丟掉。
+  - 只看「最好的已完成 ≥ 未完成的平均」：平均分數接上有把握的 token 後會**上升**，會在
+    更好的長序列走完之前就停（``tests/test_beam_search.py`` 的
+    ``test_does_not_stop_before_longer_sequence_overtakes``）。
+- 到 ``max_len`` 時有已完成的候選就回傳其中最好的；都沒有完成才回傳未完成候選中分數（同樣
+  正規化）最高的那條。（HF 會讓未完成的候選也一起比，這點不同。）
 - ``beam_size=1`` 與 greedy 的結果相同（同分時的取捨可能不同）。
 """
 
@@ -69,7 +77,7 @@ def beam_search_ids(
     device = memory.device
     seqs = torch.full((1, 1), SOS_ID, dtype=torch.long, device=device)  # (n, t)
     scores = torch.zeros(1, device=device)  # (n,) log-prob 總和
-    finished: list[tuple[float, list[int]]] = []  # (正規化分數, ids)
+    finished: list[tuple[float, list[int]]] = []  # (正規化分數, ids)，由高到低、最多 beam_size 條
 
     for step in range(1, max_len + 1):  # step = 這一步之後產生的 token 數
         n = seqs.shape[0]
@@ -96,9 +104,11 @@ def beam_search_ids(
                 keep_tokens.append(token)
                 keep_scores.append(s)
 
+        finished.sort(key=lambda f: -f[0])  # 穩定排序：同分時先完成的在前
+        del finished[beam_size:]
         if not keep_rows:
             break
-        if finished and max(f[0] for f in finished) >= max(keep_scores) / step:
+        if len(finished) == beam_size and finished[-1][0] >= top_scores[0].item() / step:
             break
         rows = torch.tensor(keep_rows, device=device)
         tokens = torch.tensor(keep_tokens, device=device)
@@ -112,7 +122,7 @@ def beam_search_ids(
 
     if not finished:  # 所有 token 都是 -inf（只會發生在假模型）
         return [], float("-inf")
-    best_score, best_ids = max(finished, key=lambda f: f[0])
+    best_score, best_ids = finished[0]
     return best_ids, best_score
 
 
