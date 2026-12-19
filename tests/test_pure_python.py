@@ -6,11 +6,22 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MODULES = [
+    "src.data.inkml",
+    "src.data.labels",
     "src.data.normalize",
+    "src.data.render",
     "src.data.vocab",
     "src.eval.metrics",
+    "scripts.analyze_errors",
     "scripts.build_vocab",
+    "scripts.fetch_crohme",
+    "scripts.fetch_crohme_dev",
+    "scripts.fetch_mathwriting",
     "scripts.inventory_labels",
+    "scripts.prepare_crohme",
+    "scripts.prepare_crohme_dev",
+    "scripts.prepare_mathwriting",
+    "scripts.seen_overlap",
 ]
 
 

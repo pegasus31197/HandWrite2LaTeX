@@ -27,35 +27,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from src.data.inkml import find_inkml, read_truth, strip_math_delimiters
 from src.data.normalize import normalize, tokenize
 from src.data.vocab import Vocab
 
 _RAW_COMMAND_RE = re.compile(r"\\[A-Za-z]+|\\.")
-
-
-def find_inkml(path: str | Path) -> list[Path]:
-    path = Path(path)
-    if path.is_dir():
-        return sorted(p for p in path.rglob("*") if p.suffix.lower() == ".inkml")
-    return [path]
-
-
-def read_truth(path: str | Path) -> str | None:
-    """回傳整條式子的 truth 標註；沒有時回傳 None。XML 壞掉時拋 ``ET.ParseError``。"""
-    root = ET.parse(path).getroot()
-    for child in root:
-        if child.tag.rsplit("}", 1)[-1] == "annotation" and child.get("type") == "truth":
-            return child.text or ""
-    return None
-
-
-def strip_math_delimiters(latex: str) -> tuple[str, bool]:
-    """去掉外層的 ``$...$`` 或 ``$$...$$``，回傳 (內容, 是否有去掉)。"""
-    s = latex.strip()
-    for d in ("$$", "$"):
-        if len(s) >= 2 * len(d) and s.startswith(d) and s.endswith(d):
-            return s[len(d) : -len(d)].strip(), True
-    return s, False
 
 
 @dataclass

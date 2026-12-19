@@ -14,3 +14,6 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+
+# 個人的 Claude Code 記憶（不進 git）
+CLAUDE.local.md
