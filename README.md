@@ -141,3 +141,26 @@ Windows 上長時間訓練：
 - 插電，並把「設定 → 系統 → 電源 → 睡眠」設成「永不」，電腦睡著訓練就會中斷（中斷了就加 `--resume` 接著跑）。
 - 同時把輸出存成檔案：`python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme 2>&1 | Tee-Object -FilePath runs/c_crohme.log`
 - 另開一個終端機看曲線：`tensorboard --logdir runs`，瀏覽器開 http://localhost:6006
+
+## Demo：Zenbook Duo 書寫板
+
+> 這是 Demo 的附加功能。一般電腦（單螢幕、滑鼠或觸控筆）也能用：書寫板和結果頁開成兩個視窗或分頁，用滑鼠寫字即可；不需要 GPU。
+
+在 C 面（ScreenPad Plus）手寫、按「揭曉」後在主螢幕顯示結果（KaTeX 渲染、LaTeX、SymPy 計算、模型看到的影像）。
+兩頁在同一個瀏覽器內同步，建議用 Edge 或 Chrome；不需要網路（KaTeX 已放在 `src/demo/static/vendor/`）。
+
+```bash
+python -m src.demo.board --checkpoint path/to/model_c.pt
+```
+
+預設用 beam search（`--beam 5`，與主表相同）；要更快可以加 `--beam 1`（greedy）。
+
+模型還沒訓練好時，可以用示範模式先測 UI（不跑模型，輪流回傳示範結果，結果頁會標示「結果是假的」）：
+
+```bash
+python -m src.demo.board --stub
+```
+
+1. 啟動後瀏覽器會開書寫板 `http://127.0.0.1:8000/board`：把視窗拖到 C 面，按「全螢幕」。
+2. 在書寫板按「主螢幕」開結果頁（第一次會詢問「視窗管理」權限，允許後會直接開在主螢幕），按「全螢幕」。
+3. 寫完按「揭曉」（或 Enter）。偵測到觸控筆後會忽略手指（防手掌誤觸）；筆的橡皮擦端或側鍵可以擦掉整條筆畫。

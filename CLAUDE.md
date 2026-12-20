@@ -194,3 +194,4 @@ class Recognizer(nn.Module):
 - Gradio：Sketchpad 畫布 + 圖片上傳；模型下拉選單；輸出 LaTeX 文字框與 KaTeX 渲染。
 - 所有輸入都必須經過 `src/data/preprocess.py`（裁切 bounding box、轉成黑底白字、縮放），與訓練一致。
 - SymPy 能解析時才顯示計算或化簡結果；解析失敗就不顯示，不報錯。
+- Zenbook Duo 書寫板（`src/demo/board.py`，FastAPI）：C 面手寫、主螢幕顯示結果，與 Gradio Demo 並存。筆跡座標直接用訓練的 `render` 渲染（`src/data/preprocess.py`），不經過點陣裁切。
