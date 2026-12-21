@@ -11,8 +11,8 @@
 - 預訓練 + 微調對只用 CROHME 的 baseline：test +22.21 pp（42.60% → 64.81%，beam 5，McNemar p = 4.2e-41），
   開發集 +21.82 pp（最終版 beam 5 對 baseline greedy；baseline 在開發集沒跑 beam）；11 token 以上的式子進步最多（+24～30 pp）。
 - beam 5 對 greedy：最終版 +1.02 pp（test）、+0.85 pp（開發集，p = 0.0012）；對 baseline 沒有幫助（test −0.10 pp）。
-- 乾淨版預訓練（剔除與開發集／test 相同的式子）與舊版相比，開發集 −0.94 pp、p = 0.19，在誤差內；
-  舊版看過的 63 筆兩者都是 92.06%：先前的結論沒有被資料洩漏灌水（第 5.2 節）。
+- 乾淨版預訓練剔除了與開發集、test 同標註的式子。相較舊版，開發集 ExpRate 低 0.94 pp（McNemar p = 0.19）。
+  只有舊版見過標註的 42 筆中，兩版答對的筆數最多相差 1 筆。現有比較無法排除資料重疊造成的影響（第 5.2 節）。
 - 正則化組合（label smoothing、weight decay、EMA）量不出效果（+0.55 pp，在誤差內）；
   擴充預訓練資料（mwpt2）總分持平，但長式子變好、短式子變差（第 5.5 節）。
 
@@ -164,11 +164,31 @@ mwpt2，mwft2 的 val 分數可能偏高，不能和其他模型的 val 直接�
   | 組別 | 筆數 | A → B | 只有 A 對 | 只有 B 對 | p |
   |---|---|---|---|---|---|
   | 全部 | 2,346 | 65.39% → 64.45%（−0.94） | 139 | 117 | 0.19 |
-  | 看過 | 63 | 92.06% → 92.06%（±0） | 1 | 1 | 1 |
-  | 沒看過 | 2,283 | 64.65% → 63.69%（−0.96） | 138 | 116 | 0.19 |
+  | 舊版見過（含兩版都見過） | 63 | 92.06% → 92.06%（±0） | 1 | 1 | 1 |
+  | 兩版都沒見過 | 2,283 | 64.65% → 63.69%（−0.96） | 138 | 116 | 0.19 |
 
-- 看過的 63 筆，沒看過的新版也對得一樣多：這些式子本來就常見、好認，舊版的高分不是因為背過。
-  −0.94 pp 落在沒看過的組、p = 0.19，是兩次訓練之間的隨機差異。四個長度組的 p 都 > 0.38。
+**分開看預訓練和微調的重疊。** 上表按開發集樣本計數，同一個標註可以對應多張影像。
+兩版都用 CROHME train 微調，因此 63 筆中有 21 筆兩版都見過。舊版 MathWriting 包含的 47 筆中，
+有 5 筆也出現在 CROHME train（47 + 21 − 63）。只有舊版見過的共 **42 筆**（47 − 5）。
+
+在 63 筆中，A、B 各答對 58 筆，只有 A 答對和只有 B 答對的各 1 筆。因此在 42 筆子集內，
+兩版答對數最多相差 1 筆（約 2.38 pp）。彙總表無法還原這兩筆分屬哪一組，也無法給出子集各自的 ExpRate。
+要取得精確值，可用原本的開發集逐筆預測重算，無須動用 test。在 repo 根目錄執行以下程式，
+將兩個檔名換成 A、B 的開發集 beam 5 預測檔。查看輸出中「標註看過」的「全部」列。
+
+```python
+from scripts.analyze_errors import read_predictions
+from scripts.seen_overlap import format_report, load_seen, seen_report
+
+a = read_predictions("mwft_reg_ep38_dev_beam5.tsv")
+b = read_predictions("ft_ep35_dev_beam5.tsv")
+old_only = load_seen(["data/mathwriting/train.tsv"]) - load_seen(["data/processed/train.tsv"])
+assert sum(s.ref in old_only for s in a) == 42
+print(format_report(seen_report(a, b, old_only)))
+```
+
+整體少答對的 22 筆來自兩版都沒見過的組別（138 − 116）。全開發集的差異未達統計顯著
+（p = 0.19，四個長度組的 p 都 > 0.38）。這次比較無法區分訓練隨機性和更換預訓練資料的影響。
 
 ### 5.3 beam 5
 
@@ -215,7 +235,7 @@ mwpt2，mwft2 的 val 分數可能偏高，不能和其他模型的 val 直接�
 | 12/14 | mwpt2 不擴充 vocab（∂、∇ 之後再議） | 開發集與 test 沒有 ∂、∇，不影響分數；擴 vocab 要組內同意 |
 | 12/15 | beam search 停止條件改成 HF `early_stopping=False`，beam 數字全部重跑 | 舊版會在更好的長序列走完前停止 |
 | 12/15 | A–C 第 2 組統一用乾淨版 MathWriting + 同一套微調（組內決定） | 舊版預訓練資料含開發集／test 的式子 |
-| 12/16 | **最終版 C = ft ep35（乾淨版）+ beam 5** | 與舊版 mwft_reg 開發集無顯著差異（p = 0.19），且符合規格、沒有資料重疊 |
+| 12/16 | **最終版 C = ft ep35（乾淨版）+ beam 5** | 與舊版 mwft_reg 開發集無顯著差異（p = 0.19），且已從預訓練資料排除開發集及 test 的標註 |
 
 ## 7. 待辦
 
