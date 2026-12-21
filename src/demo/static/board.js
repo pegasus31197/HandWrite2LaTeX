@@ -25,7 +25,7 @@ let erasing = false;
 let penSeen = false; // 偵測到觸控筆後，手指觸控一律忽略（防手掌誤觸）
 let version = 0; // 筆跡每變一次 +1；結果帶著當時的 version，對不上就是過期
 let lastResult = null; // {version, data}
-let busy = false;
+let pending = null; // 只保留當前筆跡的 AbortController
 let autoReveal = localStorage.getItem('hw2latex-auto') === '1';
 let autoTimer = null;
 let rect = pad.getBoundingClientRect();
@@ -119,6 +119,16 @@ function segmentDistance(p, a, b) {
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
+function inkChanged() {
+  version++;
+  if (pending) {
+    pending.abort();
+    pending = null;
+    revealBtn.classList.remove('busy');
+    channel.post({ type: 'cancel' });
+  }
+}
+
 function eraseAt(p) {
   const hit = (s) =>
     s.length === 1
@@ -127,7 +137,7 @@ function eraseAt(p) {
   const kept = strokes.filter((s) => !hit(s));
   if (kept.length !== strokes.length) {
     strokes = kept;
-    version++;
+    inkChanged();
     schedule();
   }
 }
@@ -151,7 +161,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   current = [pos(e)];
-  version++;
+  inkChanged();
   schedule();
 });
 
@@ -199,7 +209,7 @@ const round1 = (v) => Math.round(v * 10) / 10;
 
 async function reveal() {
   clearTimeout(autoTimer);
-  if (busy) return;
+  if (pending || current) return;
   if (!strokes.length) {
     toast('先寫一個數學式');
     return;
@@ -209,16 +219,19 @@ async function reveal() {
     return;
   }
   const v = version;
-  busy = true;
+  const controller = new AbortController();
+  pending = controller;
   revealBtn.classList.add('busy');
   channel.post({ type: 'pending', version: v });
   try {
     const res = await fetch('/api/recognize', {
+      signal: controller.signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ strokes: strokes.map((s) => s.map(([x, y]) => [round1(x), round1(y)])) }),
     });
     const data = await res.json().catch(() => ({}));
+    if (v !== version) return;
     if (!res.ok) {
       const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join('；') : data.detail;
       throw new Error(detail || `伺服器錯誤 ${res.status}`);
@@ -228,20 +241,24 @@ async function reveal() {
     mini.replaceChildren();
     renderMath(mini, data.latex_compact || data.latex, false);
   } catch (err) {
+    if (v !== version) return;
     const message = err instanceof TypeError ? '連不上伺服器' : err.message;
     channel.post({ type: 'error', version: v, message });
     toast(message, true);
   } finally {
-    busy = false;
-    revealBtn.classList.remove('busy');
-    updateChrome();
+    // 已取消的請求可能晚於下一次辨識結束。
+    if (pending === controller) {
+      pending = null;
+      revealBtn.classList.remove('busy');
+      updateChrome();
+    }
   }
 }
 
 function undo() {
   if (!strokes.length) return;
   strokes.pop();
-  version++;
+  inkChanged();
   clearTimeout(autoTimer);
   schedule();
 }
@@ -249,7 +266,9 @@ function undo() {
 function clearAll() {
   strokes = [];
   current = null;
-  version++;
+  activePointer = null;
+  pad.classList.remove('erasing');
+  inkChanged();
   lastResult = null;
   clearTimeout(autoTimer);
   mini.replaceChildren();

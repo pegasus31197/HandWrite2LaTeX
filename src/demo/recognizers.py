@@ -1,8 +1,7 @@
 """Demo 用的辨識器：載入訓練好的模型，或用示範模式先測 UI。
 
 目前只支援模型 C；A、B、D 等各自的 checkpoint 格式確定後再加進 ``load_recognizer``。
-checkpoint 格式由訓練框架決定（尚未定案），這裡兩種都接受：純 ``state_dict``，
-或含 ``"model"`` 鍵的 dict（其他鍵如 optimizer 會被忽略）。
+接受純 ``state_dict`` 或含 ``"model"`` 鍵的 checkpoint，與評分器一樣優先用 EMA。
 """
 
 import time
@@ -13,6 +12,7 @@ import yaml
 from torch import Tensor
 
 from src.data.vocab import Vocab
+from src.train.checkpoint import inference_key
 
 __all__ = ["DEMO_EXPRESSIONS", "StubRecognizer", "load_recognizer"]
 
@@ -68,6 +68,6 @@ def load_recognizer(
     if checkpoint is not None:
         state = torch.load(checkpoint, map_location="cpu", weights_only=True)
         if isinstance(state, dict) and "model" in state:
-            state = state["model"]
+            state = state[inference_key(state)]
         recognizer.load_state_dict(state)
     return recognizer.eval()

@@ -53,7 +53,7 @@ def load_model(
     state = checkpoint.load(checkpoint_path)
     vocab = Vocab.from_file(REPO_ROOT / "vocab.txt")
     model = build_model(state["config"]["model"], vocab).to(device)
-    weights = "ema" if state.get("ema") is not None else "model"
+    weights = checkpoint.inference_key(state)
     model.load_state_dict(state[weights])
     model.eval()
     return model, state, weights
