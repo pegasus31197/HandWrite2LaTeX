@@ -1,6 +1,6 @@
 # HandWrite2LaTeX
 
-手寫數學式辨識（Handwritten Math → LaTeX）。NCUE 深度學習期末專題。規格見 [CLAUDE.md](CLAUDE.md)。
+手寫數學式辨識（Handwritten Math → LaTeX）。規格見 [CLAUDE.md](CLAUDE.md)。
 
 ## 安裝
 
@@ -50,6 +50,16 @@ python -m scripts.inventory_labels path/to/crohme/train path/to/crohme/test
 python -m scripts.prepare_crohme --train data/raw/crohme2014/train --test data/raw/crohme2014/test
 ```
 
+下載並產生開發集 `data/crohme_dev/`（CROHME 2016 + 2019 test，共 2,346 筆；只用來比較設定，不進訓練；下載約 30 秒、轉換約 20 秒）：
+
+```bash
+python -m scripts.fetch_crohme_dev
+```
+
+```bash
+python -m scripts.prepare_crohme_dev
+```
+
 從 `data/processed/train.tsv` 產生 `vocab.txt`（已凍結，repo 內已有；已存在時要加 `--force`）：
 
 ```bash
@@ -82,6 +92,18 @@ python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
 python -m src.train.score_checkpoint --checkpoint runs/c_crohme/c_crohme_ep171_exp76.47.pt
 ```
 
+比較不同設定時用開發集（不要用 test 調參）：
+
+```bash
+python -m src.train.score_checkpoint --checkpoint runs/c_crohme/last.pt --data data/crohme_dev --split val
+```
+
+正則化選項（設定檔的 `train` 區段，預設全部關閉）：
+
+- `label_smoothing: 0.1`
+- `weight_decay: 0.05` 搭配 `decay_norm_bias_embedding: false`：LayerNorm / BatchNorm、bias、embedding 不做 weight decay。
+- `ema_decay: 0.999`：val 與 best 檔改用權重的指數移動平均；`last.pt` 另存 `ema`，`score_checkpoint` 與 `init_from` 遇到時會改用它。
+
 ### MathWriting 預訓練（模型 C 的實驗）
 
 下載 MathWriting 官方資料集（2.9 GB，中斷可續傳；不用解壓）：
@@ -106,6 +128,12 @@ python -m src.train.train --config configs/model_c_mwpt.yaml --out runs/c_mwpt
 python -m src.train.train --config configs/model_c_mwft.yaml --out runs/c_mwft
 ```
 
+同樣的微調加上正則化組合（與上一行比較）：
+
+```bash
+python -m src.train.train --config configs/model_c_mwft_reg.yaml --out runs/c_mwft_reg
+```
+
 Windows 上每個 DataLoader worker 會各複製一份約 500 MB 的筆跡資料（4 個 worker 共約 2.5 GB 記憶體）。
 
 Windows 上長時間訓練：
@@ -113,3 +141,26 @@ Windows 上長時間訓練：
 - 插電，並把「設定 → 系統 → 電源 → 睡眠」設成「永不」，電腦睡著訓練就會中斷（中斷了就加 `--resume` 接著跑）。
 - 同時把輸出存成檔案：`python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme 2>&1 | Tee-Object -FilePath runs/c_crohme.log`
 - 另開一個終端機看曲線：`tensorboard --logdir runs`，瀏覽器開 http://localhost:6006
+
+## Demo：Zenbook Duo 書寫板
+
+> 這是 Demo 的附加功能。一般電腦（單螢幕、滑鼠或觸控筆）也能用：書寫板和結果頁開成兩個視窗或分頁，用滑鼠寫字即可；不需要 GPU。
+
+在 C 面（ScreenPad Plus）手寫、按「揭曉」後在主螢幕顯示結果（KaTeX 渲染、LaTeX、SymPy 計算、模型看到的影像）。
+兩頁在同一個瀏覽器內同步，建議用 Edge 或 Chrome；不需要網路（KaTeX 已放在 `src/demo/static/vendor/`）。
+
+```bash
+python -m src.demo.board --checkpoint path/to/model_c.pt
+```
+
+預設用 beam search（`--beam 5`，與主表相同）；要更快可以加 `--beam 1`（greedy）。
+
+模型還沒訓練好時，可以用示範模式先測 UI（不跑模型，輪流回傳示範結果，結果頁會標示「結果是假的」）：
+
+```bash
+python -m src.demo.board --stub
+```
+
+1. 啟動後瀏覽器會開書寫板 `http://127.0.0.1:8000/board`：把視窗拖到 C 面，按「全螢幕」。
+2. 在書寫板按「主螢幕」開結果頁（第一次會詢問「視窗管理」權限，允許後會直接開在主螢幕），按「全螢幕」。
+3. 寫完按「揭曉」（或 Enter）。偵測到觸控筆後會忽略手指（防手掌誤觸）；筆的橡皮擦端或側鍵可以擦掉整條筆畫。

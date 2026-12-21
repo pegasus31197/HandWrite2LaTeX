@@ -1,13 +1,18 @@
-"""用訓練好的 checkpoint 在某個 split 上跑 greedy，算凍結的評估指標（A–C 共用）。
+"""用訓練好的 checkpoint 在某個 split 上推論，算凍結的評估指標（A–C 共用）。
 
     python -m src.train.score_checkpoint --checkpoint runs/c_crohme/c_crohme_ep171_exp76.47.pt
+    python -m src.train.score_checkpoint --checkpoint ... --beam 5   # 共用 beam search
 
-- 讀 best 檔（或 ``last.pt``）裡的 ``model`` 與 ``config``，用 ``src/train/registry.py`` 建模型。
+- 讀 best 檔（或 ``last.pt``）裡的 ``model`` 與 ``config``，用 ``src/train/registry.py`` 建模型；
+  ``last.pt`` 有 ``ema`` 時改用 EMA 權重（與訓練時的 val、best 檔一致）。
 - 預設 ``--split test``：test 一律不剔除，分母 986（CLAUDE.md「評估」）。
+- 開發集（CROHME 2016 + 2019 test，``scripts/prepare_crohme_dev.py``）：
+  ``--data data/crohme_dev --split val``。
 - 指標一律由 ``src/eval/metrics.py`` 計算；另依標註長度分組列出 ExpRate，方便寫報告。
 - 輸出 ``id\\tref\\tpred`` 的 tsv（預設放在 checkpoint 旁邊），之後的評估腳本可以直接打分數。
 
-這是 greedy 的快速版本；beam search、CPU 推論時間由之後的評估腳本負責。
+- 預設 greedy（``--beam 1``）；``--beam 5`` 用 ``src/models/beam_search.py``，tsv 檔名的
+  ``greedy`` 換成 ``beam5``。CPU 推論時間（i5-10210U、batch 1）用 ``src/train/time_inference.py``。
 """
 
 import argparse
@@ -26,7 +31,7 @@ from src.eval.metrics import compute_metrics
 from src.train import checkpoint
 from src.train.registry import build_model
 
-__all__ = ["LENGTH_BINS", "score_checkpoint"]
+__all__ = ["LENGTH_BINS", "load_model", "score_checkpoint"]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -36,6 +41,22 @@ LENGTH_BINS = ((1, 10), (11, 20), (21, 30), (31, 10**9))
 
 def _bin_name(lo: int, hi: int) -> str:
     return f"{lo}–{hi}" if hi < 10**9 else f"≥{lo}"
+
+
+def load_model(
+    checkpoint_path: str | Path, device: torch.device
+) -> tuple[torch.nn.Module, dict[str, Any], str]:
+    """讀 checkpoint、建模型、載入權重（有 ``ema`` 就用 EMA），回傳 ``(model, state, weights)``。
+
+    ``model`` 已在 ``device`` 上並設為 eval 模式；``weights`` 是 ``"ema"`` 或 ``"model"``。
+    """
+    state = checkpoint.load(checkpoint_path)
+    vocab = Vocab.from_file(REPO_ROOT / "vocab.txt")
+    model = build_model(state["config"]["model"], vocab).to(device)
+    weights = "ema" if state.get("ema") is not None else "model"
+    model.load_state_dict(state[weights])
+    model.eval()
+    return model, state, weights
 
 
 def score_checkpoint(
@@ -48,20 +69,20 @@ def score_checkpoint(
     max_len: int = 200,
     out_tsv: str | Path | None = None,
     num_workers: int = 2,
+    beam_size: int = 1,
 ) -> dict[str, Any]:
-    """回傳 ``{"metrics", "by_length", "unseen", "n", "seconds", "tsv"}``。
+    """回傳 ``{"metrics", "by_length", "unseen", "unseen_ref", "n", "seconds", "tsv", "weights"}``。
 
-    ``unseen``：只算標註沒有出現在 ``{data_root}/train.tsv`` 的樣本（split 為 train 時是 None）。
+    ``unseen``：只算標註沒有出現在訓練資料 ``train.tsv`` 的樣本（split 為 train 時是 None）。
+    ``train.tsv`` 依序找 checkpoint 設定的 ``data.root``、``data_root``，用第一個存在的
+    （``unseen_ref``）；所以在開發集這種沒有 train 的資料夾上，仍以模型的訓練資料為準。
     """
-    state = checkpoint.load(checkpoint_path)
-    cfg = state["config"]
     dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    vocab = Vocab.from_file(REPO_ROOT / "vocab.txt")
-    model = build_model(cfg["model"], vocab).to(dev)
-    model.load_state_dict(state["model"])
-    model.eval()
+    model, state, weights = load_model(checkpoint_path, dev)
+    cfg = state["config"]
 
-    root = Path(data_root or cfg["data"]["root"])
+    cfg_root = Path(cfg["data"]["root"])
+    root = Path(data_root) if data_root else cfg_root
     ds = CrohmeDataset(root, split, vocab=None)
     loader = DataLoader(
         ds, batch_size=batch_size, num_workers=num_workers, collate_fn=collate, shuffle=False
@@ -78,15 +99,16 @@ def score_checkpoint(
         for batch in loader:
             img = batch["img"].to(dev)
             mask = batch["img_mask"].to(dev)
-            preds += model.generate(img, mask, beam_size=1, max_len=max_len)
+            preds += model.generate(img, mask, beam_size=beam_size, max_len=max_len)
             refs += batch["latex"]
             ids += batch["ids"]
     seconds = time.perf_counter() - start
 
     metrics = compute_metrics(preds, refs)
     unseen = None
-    train_tsv = root / "train.tsv"
-    if split != "train" and train_tsv.exists():
+    candidates = [cfg_root / "train.tsv", root / "train.tsv"]
+    train_tsv = next((p for p in candidates if p.exists()), None)
+    if split != "train" and train_tsv is not None:
         seen = {latex for _, latex in read_tsv(train_tsv)}
         idx = [i for i, r in enumerate(refs) if r not in seen]
         unseen = {"n": len(idx)}
@@ -100,11 +122,13 @@ def score_checkpoint(
             m = compute_metrics([preds[i] for i in idx], [refs[i] for i in idx])
             by_length.append({"bin": _bin_name(lo, hi), "n": len(idx), **m})
 
-    tsv = (
-        Path(out_tsv)
-        if out_tsv
-        else Path(checkpoint_path).with_name(f"{Path(checkpoint_path).stem}_{split}_greedy.tsv")
-    )
+    if out_tsv:
+        tsv = Path(out_tsv)
+    else:  # 換了資料夾（例如開發集）時檔名加上資料夾名稱，免得和原本的 val 互相覆蓋
+        tag = "" if root.resolve() == cfg_root.resolve() else f"{root.name}_"
+        stem = Path(checkpoint_path).stem
+        mode = "greedy" if beam_size == 1 else f"beam{beam_size}"
+        tsv = Path(checkpoint_path).with_name(f"{stem}_{tag}{split}_{mode}.tsv")
     tsv.parent.mkdir(parents=True, exist_ok=True)
     with open(tsv, "w", encoding="utf-8", newline="\n") as f:
         for row in zip(ids, refs, preds, strict=True):
@@ -113,10 +137,12 @@ def score_checkpoint(
         "metrics": metrics,
         "by_length": by_length,
         "unseen": unseen,
+        "unseen_ref": str(train_tsv) if unseen is not None else None,
         "n": len(refs),
         "seconds": seconds,
         "tsv": str(tsv),
         "epoch": state.get("epoch"),
+        "weights": weights,
     }
 
 
@@ -129,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
-    parser = argparse.ArgumentParser(description="checkpoint 在某個 split 上的 greedy 指標")
+    parser = argparse.ArgumentParser(description="checkpoint 在某個 split 上的評估指標")
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
     parser.add_argument("--data", help="覆寫 checkpoint 設定裡的 data.root")
@@ -138,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-len", type=int, default=200)
     parser.add_argument("--out", help="預測 tsv 的路徑（預設放在 checkpoint 旁邊）")
     parser.add_argument("--num-workers", type=int, default=2)
+    parser.add_argument("--beam", type=int, default=1, help="beam size（1 = greedy）")
     args = parser.parse_args(argv)
 
     r = score_checkpoint(
@@ -149,20 +176,25 @@ def main(argv: list[str] | None = None) -> int:
         max_len=args.max_len,
         out_tsv=args.out,
         num_workers=args.num_workers,
+        beam_size=args.beam,
     )
     m = r["metrics"]
+    where = f"{args.data} 的 {args.split}" if args.data else args.split
+    ema = "，EMA 權重" if r["weights"] == "ema" else ""
+    mode = "greedy" if args.beam == 1 else f"beam {args.beam}"
     print(
-        f"===== {Path(args.checkpoint).name}（epoch {r['epoch']}）在 {args.split} 上（greedy）====="
+        f"===== {Path(args.checkpoint).name}（epoch {r['epoch']}{ema}）在 {where} 上（{mode}）====="
     )
     print(
         f"筆數 {r['n']}｜ExpRate {_pct(m['exp_rate'])}｜≤1 {_pct(m['within_1'])}"
-        f"｜≤2 {_pct(m['within_2'])}｜SER {_pct(m['ser'])}｜{r['seconds']:.0f} s"
+        f"｜≤2 {_pct(m['within_2'])}｜SER {_pct(m['ser'])}"
+        f"｜{r['seconds']:.0f} s（每筆 {1000 * r['seconds'] / r['n']:.1f} ms）"
     )
     u = r["unseen"]
     if u and u["n"]:
         print(
-            f"標註沒出現在 train 的 {u['n']} 筆：ExpRate {_pct(u['exp_rate'])}"
-            f"｜≤2 {_pct(u['within_2'])}｜SER {_pct(u['ser'])}"
+            f"標註沒出現在 train（{r['unseen_ref']}）的 {u['n']} 筆："
+            f"ExpRate {_pct(u['exp_rate'])}｜≤2 {_pct(u['within_2'])}｜SER {_pct(u['ser'])}"
         )
     print("依標註長度（token 數）：")
     for b in r["by_length"]:

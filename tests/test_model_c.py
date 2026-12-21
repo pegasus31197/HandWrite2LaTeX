@@ -108,12 +108,6 @@ def test_generate_greedy_respects_max_len(model, vocab):
         assert all(t in vocab and not t.startswith("<") for t in tokens)
 
 
-def test_beam_search_not_yet_available(model):
-    img, mask = make_images([32])
-    with pytest.raises(NotImplementedError):
-        model.generate(img, mask, beam_size=5)
-
-
 def test_from_config(vocab):
     model = TransformerRecognizer.from_config({"name": "c", **SMALL}, vocab)
     assert model.d_model == 32 and len(model.decoder.layers) == 1
@@ -181,3 +175,4 @@ def test_overfits_two_samples(vocab):
         opt.step()
     model.eval()
     assert model.generate(img, mask, beam_size=1, max_len=20) == labels
+    assert model.generate(img, mask, beam_size=5, max_len=20) == labels
