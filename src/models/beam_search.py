@@ -5,6 +5,7 @@
 
 只透過單步介面使用模型，不依賴任何模型的內部細節：
 
+- S 表示序列長度或空間維度 (H, W)。只沿 batch 維度展開，保留模型的空間資訊。
 - ``model.encode(img, img_mask) -> (memory (B, S, D), memory_mask (B, S))``，True = padding。
 - ``model.next_token_logprobs(prefix (N, t), memory (N, S, D), memory_mask (N, S)) -> (N, V)``：
   ``prefix`` 以 ``<sos>`` 開頭，回傳下一個 token 的 log-prob；不可能產生的 token 為 -inf。
@@ -82,7 +83,7 @@ def beam_search_ids(
     for step in range(1, max_len + 1):  # step = 這一步之後產生的 token 數
         n = seqs.shape[0]
         logp = model.next_token_logprobs(
-            seqs, memory.expand(n, -1, -1), memory_mask.expand(n, -1)
+            seqs, memory.expand(n, *memory.shape[1:]), memory_mask.expand(n, *memory_mask.shape[1:])
         ).float()
         vocab_size = logp.shape[1]
         total = (scores[:, None] + logp).flatten()  # (n·V,)

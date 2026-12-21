@@ -96,17 +96,19 @@ def test_model_b_overfits_with_greedy_and_beam(vocab):
         assert model.generate(x, mask, beam_size=beam, max_len=8) == labels
 
 
-def test_model_b_decode_requires_matching_encode(vocab):
+@torch.no_grad()
+def test_model_b_decode_keeps_original_grid(vocab):
+    torch.manual_seed(0)
     model = build_model(SMALL, vocab).eval()
     x, mask = samples()
-    t = torch.tensor([[SOS_ID, 4], [SOS_ID, 6]])
-    with torch.no_grad():
-        mem, pad = model.encode(x, mask)
-        with pytest.raises(ValueError, match="encode"):
-            build_model(SMALL, vocab).decode(t, mem, pad)  # 沒有 encode 過
-        model.encode(x[..., :32], mask[..., :32])  # grid 變成另一張圖的
-        with pytest.raises(ValueError, match="encode"):
-            model.decode(t, mem, pad)
+    t = torch.tensor([[SOS_ID, 4, 5], [SOS_ID, 6, 7]])
+    mem, pad = model.encode(x, mask)
+    expected = model.decode(t, mem, pad)
+    # 2×4 和 4×2 的格數相同，但 coverage 的鄰居不同。
+    model.encode(x.transpose(-1, -2), mask.transpose(-1, -2))
+    torch.testing.assert_close(model.decode(t, mem, pad), expected, rtol=0, atol=0)
+    model.encode(x[..., :32], mask[..., :32])
+    torch.testing.assert_close(model.decode(t, mem, pad), expected, rtol=0, atol=0)
 
 
 def test_attention_viz_uses_ema_and_val_root(vocab, tmp_path):
@@ -131,3 +133,10 @@ def test_attention_viz_uses_ema_and_val_root(vocab, tmp_path):
     out = tmp_path / "attention.png"
     render(ckpt, out)
     assert out.stat().st_size > 0
+    render(ckpt, out, split="train", data_root=processed)
+    data = {"root": str(processed), "val_root": str(tmp_path / "missing")}
+    checkpoint.save(
+        {"model": {}, "ema": state, "config": {"model": SMALL, "data": data}, "epoch": 1}, ckpt
+    )
+    render(ckpt, out, split="train")
+    render(ckpt, out, split="val", data_root=processed)

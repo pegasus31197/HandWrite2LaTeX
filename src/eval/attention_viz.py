@@ -12,7 +12,7 @@ def render(path, output, index=0, data_root=None, split="val"):
     model, state, _ = load_model(path, torch.device("cpu"))
     data = state["config"]["data"]
     # 預訓練的 data.root 沒有 val，val 在 data.val_root。
-    root = data_root or data.get("val_root") or data["root"]
+    root = data_root or (data.get("val_root") if split == "val" else None) or data["root"]
     ds = CrohmeDataset(root, split, model.vocab)
     batch = collate([ds[index]])
     img = batch["img"]

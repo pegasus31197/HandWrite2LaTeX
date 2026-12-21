@@ -38,18 +38,20 @@ class AttentionGRURecognizer(Recognizer):
 
     def encode(self, img, img_mask):
         feat, mask = self.encoder(img, img_mask)
-        # Shared beam search flattens spatial axes and uses one encoded batch at a time.
-        self.grid = mask.shape[-2:]
-        return feat.flatten(2).transpose(1, 2), mask.flatten(1)
+        # Keep the coverage grid with this batch, including when beam search slices it.
+        return feat.movedim(1, -1), mask
 
-    def _start(self, m, mask):
-        grid = getattr(self, "grid", None)
-        if grid is None or grid[0] * grid[1] != mask.shape[1]:
-            raise ValueError("decode 前要先對同一批影像呼叫 encode（coverage 需要 grid 的長寬）")
+    def _start(self, memory, memory_mask):
+        if memory_mask.ndim != 3 or memory.shape[:-1] != memory_mask.shape:
+            raise ValueError("expected matching spatial memory and mask from encode")
+        grid = memory_mask.shape[1:]
+        m = memory.flatten(1, 2)
+        mask = memory_mask.flatten(1)
         valid = (~mask).float()
         mean = (m.float() * valid.unsqueeze(-1)).sum(1) / valid.sum(1, keepdim=True).clamp_min(1)
         h = self.init_h(mean).float().tanh()
-        return self.key(m), (h, torch.zeros_like(mean), valid.new_zeros(len(m), 1, *self.grid))
+        state = (h, torch.zeros_like(mean), valid.new_zeros(len(m), 1, *grid))
+        return m, mask, self.key(m), state
 
     def _step(self, token, m, mask, key, state):
         h, ctx, cov = state
@@ -63,7 +65,7 @@ class AttentionGRURecognizer(Recognizer):
         return self.head(torch.cat([h, ctx, emb], 1)), (h, ctx, cov + att), att[:, 0]
 
     def decode(self, tgt_in, memory, memory_mask):
-        key, state = self._start(memory, memory_mask)
+        memory, memory_mask, key, state = self._start(memory, memory_mask)
         outputs = []
         for token in tgt_in.unbind(1):
             logits, state, _ = self._step(token, memory, memory_mask, key, state)
@@ -86,8 +88,7 @@ class AttentionGRURecognizer(Recognizer):
     def generate_with_attention(self, img, img_mask, max_len=200):
         if max_len < 1:
             raise ValueError("max_len must be positive")
-        m, mask = self.encode(img, img_mask)
-        key, state = self._start(m, mask)
+        m, mask, key, state = self._start(*self.encode(img, img_mask))
         token = torch.full((len(img),), SOS_ID, device=img.device)
         done = torch.zeros_like(token, dtype=torch.bool)
         ids, maps = [], []
