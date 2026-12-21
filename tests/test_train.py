@@ -112,6 +112,26 @@ def test_mathwriting_configs_share_model():
     }
     assert reg["data"]["root"] == ft["data"]["root"]
     assert reg["data"]["name"] != ft["data"]["name"]
+    # mwpt2：預訓練只差資料與 epoch 數；微調除了 init_from 與 data.name 都與 mwft_reg 相同
+    pre2 = load_config("configs/model_c_mwpt2.yaml")
+    ft2 = load_config("configs/model_c_mwft2.yaml")
+    assert pre2["model"] == ft2["model"] == base["model"]
+    assert {k for k in pre2["train"] if pre2["train"][k] != pre["train"][k]} == {"epochs"}
+    assert pre2["data"]["val_root"] == pre["data"]["val_root"]
+    assert ft2["train"]["init_from"] == "runs/c_mwpt2/last.pt"
+    assert {k for k in ft2["train"] if ft2["train"][k] != reg["train"][k]} == {"init_from"}
+    assert ft2["data"]["root"] == reg["data"]["root"]
+    assert ft2["data"]["name"] not in (reg["data"]["name"], ft["data"]["name"])
+    # A–C 共用做法（乾淨版）：預訓練只差資料，微調只差 init_from 與 data.name
+    pt_c = load_config("configs/model_c_pt.yaml")
+    ft_c = load_config("configs/model_c_ft.yaml")
+    assert pt_c["model"] == ft_c["model"] == base["model"]
+    assert pt_c["train"] == pre["train"]
+    assert pt_c["data"]["root"] == "data/mathwriting_clean"
+    assert pt_c["data"]["val_root"] == pre["data"]["val_root"]
+    assert ft_c["train"]["init_from"] == "runs/c_pt/last.pt"
+    assert {k for k in ft_c["train"] if ft_c["train"][k] != reg["train"][k]} == {"init_from"}
+    assert ft_c["data"]["root"] == reg["data"]["root"]
 
 
 def test_build_model_unknown():
@@ -190,6 +210,19 @@ def test_train_outputs_and_resume_matches_uninterrupted(processed, tmp_path):
         json.loads(line) for line in (split / "metrics.jsonl").read_text().splitlines()
     ]
     assert [r["loss"] for r in split_records] == [r["loss"] for r in records]
+
+
+def test_resume_matches_uninterrupted_with_workers(processed, tmp_path):
+    # 線上增強的亂數在 DataLoader worker 裡：worker 跨 epoch 沿用時，續訓重建 worker 後
+    # 增強與打亂順序都會和一次跑完不同
+    config = write_config(tmp_path / "c.yaml", processed, num_workers=2)
+    full, split = tmp_path / "full", tmp_path / "split"
+    train(config, full, device="cpu")
+    train(config, split, device="cpu", stop_after=2)
+    train(config, split, device="cpu", resume=True)
+    a, b = checkpoint.load(full / "last.pt"), checkpoint.load(split / "last.pt")
+    for k, v in a["model"].items():
+        assert torch.equal(v, b["model"][k]), k
 
 
 def test_resume_rejects_changed_model(processed, tmp_path):
@@ -411,3 +444,29 @@ def test_score_checkpoint_ema_and_other_data_root(processed, tmp_path):
     assert r["weights"] == "ema" and r["n"] == 1
     assert r["unseen_ref"] == str(processed / "train.tsv") and r["unseen"]["n"] == 1
     assert r["tsv"] == str(tmp_path / "run" / "last_crohme_dev_val_greedy.tsv")
+
+
+def test_time_inference(processed, tmp_path, capsys):
+    from src.train.time_inference import main as time_main
+    from src.train.time_inference import time_inference
+
+    cfg = write_config(tmp_path / "c.yaml", processed, epochs=1)
+    result = train(cfg, tmp_path / "run", device="cpu")
+    best = tmp_path / "run" / result["best"]["file"]
+    threads = torch.get_num_threads()
+    try:
+        r = time_inference(best, split="test", max_len=10, threads=2, warmup=3)
+        assert r["n"] == 1 and r["threads"] == 2
+        assert 0 < r["median_ms"] <= r["max_ms"] and r["mean_ms"] > 0
+        assert r["tsv"].endswith(f"{best.stem}_test_time_beam5.tsv")
+        rows = (tmp_path / "run" / f"{best.stem}_test_time_beam5.tsv").read_text("utf-8")
+        sample_id, n_tokens, ms = rows.splitlines()[0].split("\t")
+        assert sample_id == "e0" and 0 <= int(n_tokens) <= 10 and float(ms) > 0
+        out = tmp_path / "t.tsv"
+        args = ["--checkpoint", str(best), "--split", "train", "--beam", "1", "--limit", "2"]
+        assert time_main([*args, "--max-len", "10", "--threads", "1", "--out", str(out)]) == 0
+        assert len(out.read_text("utf-8").splitlines()) == 2
+        printed = capsys.readouterr().out
+        assert "greedy" in printed and "只量了前面幾筆" in printed
+    finally:
+        torch.set_num_threads(threads)

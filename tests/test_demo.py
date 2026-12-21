@@ -7,10 +7,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from src.data.normalize import normalize, tokenize
-from src.data.preprocess import estimate_stroke_width, otsu_threshold, preprocess, to_gray
+from src.data.preprocess import estimate_stroke_width, image_from_raster, otsu_threshold, to_gray
 from src.data.render import PADDING, TARGET_HEIGHT
 from src.demo.palette import SPECIAL_TOKENS, build_palette, token_label
 from src.demo.sympy_eval import evaluate, to_sympy
@@ -30,7 +30,7 @@ def white_paper(w=600, h=300, width=4):
 
 
 def test_preprocess_matches_training_format():
-    out = preprocess(white_paper())
+    out = image_from_raster(white_paper())
     assert out.mode == "L"
     a = np.asarray(out)
     assert out.height == TARGET_HEIGHT + 2 * PADDING  # 內容高 100 + padding
@@ -45,7 +45,7 @@ def test_preprocess_transparent_canvas_and_thick_brush():
     canvas = Image.new("RGBA", (900, 400), (0, 0, 0, 0))  # 畫布：透明背景、黑色粗筆
     ImageDraw.Draw(canvas).line([(100, 300), (300, 100)], fill=(0, 0, 0, 255), width=30)
     assert to_gray(canvas).getpixel((5, 5)) == 255  # 透明處當成白紙
-    out = preprocess(canvas)
+    out = image_from_raster(canvas)
     assert out.height == TARGET_HEIGHT + 2 * PADDING
     assert estimate_stroke_width(np.asarray(out) > 127) <= 6.0  # 粗筆被調細
 
@@ -55,20 +55,54 @@ def test_preprocess_photo_with_uneven_lighting():
     grad = np.linspace(120, 230, ink.shape[1])[None, :]
     noise = np.random.default_rng(0).normal(0, 5, ink.shape)
     photo = Image.fromarray(np.clip(grad - 0.6 * ink + noise, 0, 255).astype(np.uint8))
-    out = np.asarray(preprocess(photo, photo=True))
-    clean = np.asarray(preprocess(white_paper()))
+    out = np.asarray(image_from_raster(photo, photo=True))
+    clean = np.asarray(image_from_raster(white_paper()))
     assert out.shape[0] == clean.shape[0]
     assert abs(out.shape[1] - clean.shape[1]) <= 4  # 裁切範圍與乾淨的版本一致
     assert (out > 127).mean() < 0.2  # 背景沒有變成一片白
 
 
 def test_preprocess_empty_and_black_background():
-    blank = preprocess(Image.new("L", (300, 200), 255))
+    blank = image_from_raster(Image.new("L", (300, 200), 255))
     assert blank.size == (1 + 2 * PADDING, 1 + 2 * PADDING) and blank.getbbox() is None
     dark = Image.new("L", (300, 200), 0)  # 已經是黑底白字（例如 data/processed 的圖）
     ImageDraw.Draw(dark).line([(50, 100), (250, 100)], fill=255, width=3)
-    out = np.asarray(preprocess(dark))
+    out = np.asarray(image_from_raster(dark))
     assert out.max() == 255 and np.median(out) == 0
+
+
+@pytest.mark.parametrize(
+    "ink",
+    [
+        [[(0, 0), (10, 10)], [(10, 0), (0, 10)], [(16, 5), (26, 5)], [(21, 0), (21, 10)]],
+        [[(0, 0), (10, 0)], [(5, -12), (5, -3)], [(-2, 2), (14, 2)], [(2, 5), (8, 5), (2, 14)]],
+        [[(i * 6, 0), (i * 6 + 4, 8)] for i in range(40)],  # 很寬：受寬度上限限制
+    ],
+)
+def test_image_from_raster_round_trip_matches_render(ink):
+    """docs/model-d-guide.md 的驗證方法：訓練影像反相成白底黑字、放大、加白邊，應該還原回來。"""
+    from PIL import ImageFilter
+
+    from src.data.render import render
+
+    ref = render(ink)
+    big = ImageOps.invert(ref).resize((ref.width * 3, ref.height * 3), Image.LANCZOS)
+    paper = Image.new("L", (big.width + 300, big.height + 200), 255)
+    paper.paste(big, (150, 100))
+    out = image_from_raster(paper)
+    assert out.height == pytest.approx(ref.height, abs=4)
+    assert out.width == pytest.approx(ref.width, rel=0.05)
+
+    a = np.asarray(ref) > 127
+    b = np.asarray(out.resize(ref.size)) > 127
+
+    def grow(m):  # 容許 1 px 的位移
+        img = Image.fromarray(m.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(3))
+        return np.asarray(img) > 0
+
+    assert (a & grow(b)).sum() / a.sum() >= 0.9  # 原本的筆畫幾乎都還在
+    assert (b & grow(a)).sum() / b.sum() >= 0.8  # 沒有多出雜訊
+    assert 2.0 <= estimate_stroke_width(b) <= 4.5
 
 
 def test_otsu_threshold_splits_two_levels():
@@ -193,7 +227,7 @@ def test_recognize_with_tiny_models():
     from src.demo.models import recognize
     from tests.test_model_d import IMAGE, tiny_model
 
-    img = preprocess(white_paper())
+    img = image_from_raster(white_paper())
     d = tiny_model().eval()
     pred = recognize(d, img, beam_size=1, max_len=8)
     assert pred == " ".join(tokenize(normalize(pred)))

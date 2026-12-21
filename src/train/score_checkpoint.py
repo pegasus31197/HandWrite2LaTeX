@@ -12,7 +12,7 @@
 - 輸出 ``id\\tref\\tpred`` 的 tsv（預設放在 checkpoint 旁邊），之後的評估腳本可以直接打分數。
 
 - 預設 greedy（``--beam 1``）；``--beam 5`` 用 ``src/models/beam_search.py``，tsv 檔名的
-  ``greedy`` 換成 ``beam5``。CPU 推論時間（i5-10210U、batch 1）由之後的評估腳本負責。
+  ``greedy`` 換成 ``beam5``。CPU 推論時間（i5-10210U、batch 1）用 ``src/train/time_inference.py``。
 """
 
 import argparse
@@ -31,7 +31,7 @@ from src.eval.metrics import compute_metrics
 from src.train import checkpoint
 from src.train.registry import build_model
 
-__all__ = ["LENGTH_BINS", "score_checkpoint"]
+__all__ = ["LENGTH_BINS", "load_model", "score_checkpoint"]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,6 +41,22 @@ LENGTH_BINS = ((1, 10), (11, 20), (21, 30), (31, 10**9))
 
 def _bin_name(lo: int, hi: int) -> str:
     return f"{lo}–{hi}" if hi < 10**9 else f"≥{lo}"
+
+
+def load_model(
+    checkpoint_path: str | Path, device: torch.device
+) -> tuple[torch.nn.Module, dict[str, Any], str]:
+    """讀 checkpoint、建模型、載入權重（有 ``ema`` 就用 EMA），回傳 ``(model, state, weights)``。
+
+    ``model`` 已在 ``device`` 上並設為 eval 模式；``weights`` 是 ``"ema"`` 或 ``"model"``。
+    """
+    state = checkpoint.load(checkpoint_path)
+    vocab = Vocab.from_file(REPO_ROOT / "vocab.txt")
+    model = build_model(state["config"]["model"], vocab).to(device)
+    weights = "ema" if state.get("ema") is not None else "model"
+    model.load_state_dict(state[weights])
+    model.eval()
+    return model, state, weights
 
 
 def score_checkpoint(
@@ -61,14 +77,9 @@ def score_checkpoint(
     ``train.tsv`` 依序找 checkpoint 設定的 ``data.root``、``data_root``，用第一個存在的
     （``unseen_ref``）；所以在開發集這種沒有 train 的資料夾上，仍以模型的訓練資料為準。
     """
-    state = checkpoint.load(checkpoint_path)
-    cfg = state["config"]
     dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    vocab = Vocab.from_file(REPO_ROOT / "vocab.txt")
-    model = build_model(cfg["model"], vocab).to(dev)
-    weights = "ema" if state.get("ema") is not None else "model"
-    model.load_state_dict(state[weights])
-    model.eval()
+    model, state, weights = load_model(checkpoint_path, dev)
+    cfg = state["config"]
 
     cfg_root = Path(cfg["data"]["root"])
     root = Path(data_root) if data_root else cfg_root

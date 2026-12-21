@@ -23,7 +23,7 @@ import gradio as gr
 from PIL import Image
 
 from src.data.normalize import normalize, tokenize
-from src.data.preprocess import preprocess
+from src.data.preprocess import image_from_raster
 from src.demo.models import REPO_ROOT, ModelStore, recognize, scan_models
 from src.demo.palette import LABELS, build_palette
 from src.demo.sympy_eval import evaluate
@@ -90,7 +90,7 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                 raise gr.Error("畫布是空的。")
         if not model_path or not Path(model_path).exists():
             raise gr.Error("請先選一個模型（模型資料夾裡要有 .pt 檔，必要時按「重新掃描」）。")
-        img = preprocess(
+        img = image_from_raster(
             image if isinstance(image, Image.Image) else Image.fromarray(image), photo=photo
         )
         if img.getbbox() is None:

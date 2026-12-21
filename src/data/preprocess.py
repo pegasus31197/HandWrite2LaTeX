@@ -1,29 +1,103 @@
-"""Demo 輸入（畫布、照片）→ 與 ``data/processed`` 相同格式的影像（負責：楊昕）。
+"""Demo 的輸入前處理：所有 Demo 輸入都經過這裡，與訓練一致（CLAUDE.md「Demo」）。
 
-CLAUDE.md「資料」：所有 Demo 輸入都必須經過這裡，與訓練一致：
-黑底白字灰階（0 = 背景）、筆跡內容高縮放到 ``TARGET_HEIGHT``（100 px），
-內容寬 ≤ ``MAX_WIDTH - 2 * PADDING``、高 ≤ ``MAX_HEIGHT - 2 * PADDING``，四周 padding 8 px。
+兩種輸入：
 
-步驟：
+- 筆跡（Zenbook Duo 書寫板，``src/demo/board.py``；負責：林玄晉）：``ink_from_json`` →
+  ``ink_to_image``。筆跡座標直接用訓練資料的 ``render`` 渲染，所以內容高 100 px、
+  padding 8 px、黑底白字、反鋸齒都與 ``data/processed`` 的影像相同，不經過點陣影像的裁切與縮放。
+- 點陣影像（Gradio Sketchpad、照片，``src/demo/app.py``；負責：楊昕）：``image_from_raster``，
+  步驟如下，結果同樣是黑底白字（0 = 背景）、筆跡內容高 ``TARGET_HEIGHT``（100 px）、
+  內容寬 ≤ ``MAX_WIDTH - 2 * PADDING``、高 ≤ ``MAX_HEIGHT - 2 * PADDING``、四周 padding 8 px：
 
-1. 轉灰階（透明背景先疊在白底上）。
-2. 判斷底色：背景亮（白紙、白畫布）就反相，讓筆畫是亮的。
-3. 照片：除以大範圍模糊後的背景估計，消除光線不均；再用 Otsu 門檻分出筆跡，
-   把背景壓成 0、筆畫拉到接近 255（保留邊緣的灰階，類似渲染的反鋸齒）。
-4. 去掉零星雜點後，依筆跡的外框裁切，縮放到訓練用的大小。
-5. 調整筆畫粗細：訓練影像的筆畫約 3 px（增強時 2–4 px），估計縮放後的粗細，
-   太粗就侵蝕、太細就膨脹，讓畫布上用粗筆寫的字也接近訓練分布。
+  1. 轉灰階（透明背景先疊在白底上）。
+  2. 判斷底色：背景亮（白紙、白畫布）就反相，讓筆畫是亮的。
+  3. 照片：除以大範圍模糊後的背景估計，消除光線不均；再用 Otsu 門檻分出筆跡，
+     把背景壓成 0、筆畫拉到接近 255（保留邊緣的灰階，類似渲染的反鋸齒）。
+  4. 去掉零星雜點後，依筆跡的外框裁切，縮放到訓練用的大小（與 ``render.fit_ink`` 相同規則）。
+  5. 調整筆畫粗細：訓練影像的筆畫約 3 px（增強時 2–4 px），估計縮放後的粗細，
+     太粗就侵蝕、太細就膨脹，讓畫布上用粗筆寫的字也接近訓練分布。
+
+torch 只在 ``to_batch`` 內 import；點陣影像的部分另外用到 numpy（gradio 的相依套件）。
 """
 
-from __future__ import annotations
+import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
-from src.data.render import MAX_HEIGHT, MAX_WIDTH, PADDING, TARGET_HEIGHT
+from src.data.inkml import Ink
+from src.data.render import MAX_HEIGHT, MAX_WIDTH, PADDING, TARGET_HEIGHT, render
 
-__all__ = ["estimate_stroke_width", "otsu_threshold", "preprocess", "to_gray"]
+if TYPE_CHECKING:
+    from torch import Tensor
 
+__all__ = [
+    "MAX_POINTS",
+    "MAX_STROKES",
+    "estimate_stroke_width",
+    "image_from_raster",
+    "ink_from_json",
+    "ink_to_image",
+    "otsu_threshold",
+    "to_batch",
+    "to_gray",
+]
+
+# 擋掉異常大的請求；CROHME 最長的樣本約 100 條筆畫、幾千個點
+MAX_STROKES = 500
+MAX_POINTS = 50_000
+
+
+def _number(v: object) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def ink_from_json(strokes: object) -> Ink:
+    """驗證並轉換 JSON 筆跡 ``[[[x, y], ...], ...]``（x 向右、y 向下，單位不拘）。
+
+    每個點可以多帶欄位（時間、筆壓），只取前兩個；空的筆畫略過。
+    不合法（型別錯、非有限數值、超過 ``MAX_STROKES`` / ``MAX_POINTS``）時拋 ``ValueError``。
+    """
+    if not isinstance(strokes, list):
+        raise ValueError("筆跡必須是筆畫的 list")
+    if len(strokes) > MAX_STROKES:
+        raise ValueError(f"筆畫超過 {MAX_STROKES} 條")
+    ink: Ink = []
+    total = 0
+    for i, stroke in enumerate(strokes):
+        if not isinstance(stroke, list):
+            raise ValueError(f"第 {i} 條筆畫不是 list")
+        points = []
+        for p in stroke:
+            if not isinstance(p, list | tuple) or len(p) < 2 or not all(map(_number, p[:2])):
+                raise ValueError(f"第 {i} 條筆畫有不合法的點：{p!r}")
+            points.append((float(p[0]), float(p[1])))
+        total += len(points)
+        if total > MAX_POINTS:
+            raise ValueError(f"點數超過 {MAX_POINTS}")
+        if points:
+            ink.append(points)
+    return ink
+
+
+def ink_to_image(ink: Ink) -> Image.Image:
+    """筆跡 → 模型輸入影像：與訓練相同的 ``render``，不做資料增強。"""
+    return render(ink)
+
+
+def to_batch(image: Image.Image) -> tuple["Tensor", "Tensor"]:
+    """單張影像 → ``img (1, 1, H, W)`` float32 [0, 1] 與 ``img_mask (1, H, W)``（全 False）。"""
+    import torch
+
+    from src.data.dataset import image_to_tensor
+
+    img = image_to_tensor(image).unsqueeze(0)
+    mask = torch.zeros(1, img.shape[2], img.shape[3], dtype=torch.bool)
+    return img, mask
+
+
+# ---------------- 點陣影像（Sketchpad、照片） ----------------
 # 筆畫粗細（px）超出這個範圍才調整；訓練時增強範圍是 2–4 px
 STROKE_RANGE = (2.0, 4.5)
 
@@ -100,8 +174,8 @@ def _despeckle(mask: np.ndarray) -> np.ndarray:
     return out if out.any() else mask
 
 
-def preprocess(img: Image.Image | np.ndarray, *, photo: bool | None = None) -> Image.Image:
-    """Demo 輸入 → ``"L"`` 模式、黑底白字、與訓練影像同尺寸規則的影像。
+def image_from_raster(img: Image.Image | np.ndarray, *, photo: bool | None = None) -> Image.Image:
+    """Sketchpad／照片 → 與 ``data/processed`` 相同格式的灰階影像（黑底白字）。
 
     Args:
         img: 畫布或照片（Pillow 影像或 ``(H, W[, C])`` 陣列）。
