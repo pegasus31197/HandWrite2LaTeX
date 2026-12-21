@@ -29,7 +29,12 @@ python -m src.demo.app
 
 **模型不在 git 裡。** `.pt` 檔很大（模型 D 約 235 MB），已被 `.gitignore` 排除，放在組內共享的 Google Drive。
 
-1. 從 Drive 下載要用的 best checkpoint，例如 `d_crohme_ep16_exp74.43.pt`。
+1. 從 Drive 下載要用的 best checkpoint（見下表）。Google 會提示「無法掃描病毒」（檔案太大），按「仍要下載」即可。
+   | 模型 | 檔案 | 大小 | test ExpRate（beam 5） | 下載 |
+   |---|---|---|---|---|
+   | D：TrOCR-small（resize） | `d_crohme_ep16_exp74.43.pt` | 235 MB | 41.28% | [Google Drive](https://drive.google.com/file/d/1FeulUM2MtWJPw_cLCe4eaL6PijxdD6k0/view?usp=drive_link) |
+
+   其他模型訓練完成後由各負責人補上連結。
 2. 放進 repo 根目錄的 `demo_models/`（不存在就自己建，或啟動一次會自動建立）。子資料夾也會被掃到。
 3. 在畫面上按「🔄 重新掃描」，下拉選單就會出現。
 
