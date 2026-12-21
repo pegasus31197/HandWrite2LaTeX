@@ -207,7 +207,8 @@ def train(
 
     ``subset`` 只取 train / val 的前 N 筆（快速試跑用）；``epochs`` 覆寫設定檔的 epoch 數
     （會改變學習率排程）；``stop_after`` 是這次最多跑幾個 epoch，跑完存檔後結束，之後用
-    ``resume=True`` 接著跑，結果與一次跑完相同（Colab 單次時數有限時用）。
+    ``resume=True`` 接著跑，結果與一次跑完相同（``num_workers > 0`` 時也是；Colab 單次時數
+    有限時用）。
     """
     cfg = load_config(config_path)
     if epochs is not None:
@@ -243,7 +244,10 @@ def train(
         shuffle=True,
         generator=sampler_gen,
         num_workers=workers,
-        persistent_workers=workers > 0,
+        # 不沿用 worker：每個 epoch 重開，worker 的 seed 與打亂順序都由 seed + epoch 決定，
+        # 續訓才會與一次跑完相同。沿用的話 worker 的增強亂數會一路接著上個 epoch，
+        # 續訓重建 worker 後就對不上（代價：每個 epoch 多花重開 worker 的時間）。
+        persistent_workers=False,
         pin_memory=dev.type == "cuda",
         collate_fn=collate,
         drop_last=False,
