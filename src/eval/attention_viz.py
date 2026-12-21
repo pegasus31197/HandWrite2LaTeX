@@ -1,20 +1,19 @@
 """Save a greedy prediction and its per-token heatmaps."""
 
+import torch
 from PIL import Image, ImageChops, ImageDraw
 
 from src.data.dataset import CrohmeDataset, collate
-from src.data.vocab import Vocab
-from src.train import checkpoint
-from src.train.registry import build_model
+from src.train.score_checkpoint import load_model
 
 
-def render(path, output, index=0):
-    state = checkpoint.load(path)
-    vocab = Vocab.from_file("vocab.txt")
-    model = build_model(state["config"]["model"], vocab)
-    model.load_state_dict(state["model"])
-    model.eval()
-    ds = CrohmeDataset(state["config"]["data"]["root"], "val", vocab)
+def render(path, output, index=0, data_root=None, split="val"):
+    # load_model: last.pt 有 ema 時用 EMA 權重（與 val、best 檔一致），vocab 用 repo 根目錄的。
+    model, state, _ = load_model(path, torch.device("cpu"))
+    data = state["config"]["data"]
+    # 預訓練的 data.root 沒有 val，val 在 data.val_root。
+    root = data_root or data.get("val_root") or data["root"]
+    ds = CrohmeDataset(root, split, model.vocab)
     batch = collate([ds[index]])
     img = batch["img"]
     texts, maps = model.generate_with_attention(img, batch["img_mask"])

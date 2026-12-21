@@ -94,3 +94,40 @@ def test_model_b_overfits_with_greedy_and_beam(vocab):
     model.eval()
     for beam in (1, 5):
         assert model.generate(x, mask, beam_size=beam, max_len=8) == labels
+
+
+def test_model_b_decode_requires_matching_encode(vocab):
+    model = build_model(SMALL, vocab).eval()
+    x, mask = samples()
+    t = torch.tensor([[SOS_ID, 4], [SOS_ID, 6]])
+    with torch.no_grad():
+        mem, pad = model.encode(x, mask)
+        with pytest.raises(ValueError, match="encode"):
+            build_model(SMALL, vocab).decode(t, mem, pad)  # 沒有 encode 過
+        model.encode(x[..., :32], mask[..., :32])  # grid 變成另一張圖的
+        with pytest.raises(ValueError, match="encode"):
+            model.decode(t, mem, pad)
+
+
+def test_attention_viz_uses_ema_and_val_root(vocab, tmp_path):
+    from scripts.prepare_crohme import main as prepare
+    from src.eval.attention_viz import render
+    from src.train import checkpoint
+    from tests.conftest import make_inkml
+
+    for i in range(20):
+        make_inkml(tmp_path / "raw" / "train" / f"t{i:02d}.inkml", truth=f"x^{i}")
+    make_inkml(tmp_path / "raw" / "test" / "e0.inkml", truth="x")
+    processed = tmp_path / "processed"
+    raw = ["--train", str(tmp_path / "raw" / "train"), "--test", str(tmp_path / "raw" / "test")]
+    assert prepare([*raw, "--out", str(processed)]) == 0
+    # 預訓練的 last.pt：data.root 沒有 val、val 在 val_root；"model" 故意放空，載入它就會失敗。
+    data = {"root": str(tmp_path / "no_val_here"), "val_root": str(processed)}
+    state = build_model(SMALL, vocab).state_dict()
+    ckpt = tmp_path / "last.pt"
+    checkpoint.save(
+        {"model": {}, "ema": state, "config": {"model": SMALL, "data": data}, "epoch": 1}, ckpt
+    )
+    out = tmp_path / "attention.png"
+    render(ckpt, out)
+    assert out.stat().st_size > 0

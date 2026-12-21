@@ -43,6 +43,9 @@ class AttentionGRURecognizer(Recognizer):
         return feat.flatten(2).transpose(1, 2), mask.flatten(1)
 
     def _start(self, m, mask):
+        grid = getattr(self, "grid", None)
+        if grid is None or grid[0] * grid[1] != mask.shape[1]:
+            raise ValueError("decode 前要先對同一批影像呼叫 encode（coverage 需要 grid 的長寬）")
         valid = (~mask).float()
         mean = (m.float() * valid.unsqueeze(-1)).sum(1) / valid.sum(1, keepdim=True).clamp_min(1)
         h = self.init_h(mean).float().tanh()
