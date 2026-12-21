@@ -4,6 +4,7 @@
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -252,6 +253,16 @@ def test_load_config_defaults_and_typos(tmp_path):
     path.write_text("model: {name: c}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="model.name"):
         load_config(path)
+
+
+def test_repo_configs_differ_only_in_image_mode():
+    """model_d.yaml（pad）與最終版 model_d_resize.yaml 只差影像處理，兩者才能直接比較。"""
+    root = Path(__file__).resolve().parents[1] / "configs"
+    pad = load_config(root / "model_d.yaml")
+    resize = load_config(root / "model_d_resize.yaml")
+    assert pad["model"]["image_mode"] == "pad" and resize["model"]["image_mode"] == "resize"
+    resize["model"]["image_mode"] = "pad"
+    assert pad == resize
 
 
 def test_train_d_end_to_end_and_resume(tmp_path, processed, monkeypatch):
