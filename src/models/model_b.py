@@ -82,7 +82,34 @@ class AttentionGRURecognizer(Recognizer):
         return scores
 
     def next_token_logprobs(self, prefix, memory, memory_mask):
-        return self._allowed(self.decode(prefix, memory, memory_mask)[:, -1]).log_softmax(1)
+        # 共用 beam search 每步只多 1 個 token，memory 是同一張圖 expand 出來的（stride 0）。
+        # 快取上一步每條 prefix 的 GRU／coverage 狀態，每步只算最後 1 個 token，不重跑整段。
+        n = len(prefix)
+        if n > 1 and (memory.stride(0) or memory_mask.stride(0)):  # 一般 batch：不快取
+            return self._allowed(self.decode(prefix, memory, memory_mask)[:, -1]).log_softmax(1)
+        # 快取持有 memory 的參照，所以 data_ptr 不會被別的張量重用。
+        ident = (memory.data_ptr(), memory_mask.data_ptr(), memory.shape[1:], memory.dtype)
+        cache = getattr(self, "_beam_cache", None)
+        if cache is None or cache["ident"] != ident:
+            m, mask, key, init = self._start(memory[:1], memory_mask[:1])
+            cache = {"ident": ident, "refs": (memory, memory_mask), "start": (m, mask, key, init)}
+            cache["states"] = {}
+        m, mask, key = (t.expand(n, *t.shape[1:]) for t in cache["start"][:3])
+        init = cache["start"][3]
+        parents = [tuple(p) for p in prefix[:, :-1].tolist()]
+        if all(p in cache["states"] for p in parents):
+            state = tuple(
+                torch.cat(s) for s in zip(*(cache["states"][p] for p in parents), strict=True)
+            )
+        else:  # 第一次看到的 prefix：從頭算一次
+            state = tuple(s.expand(n, *s.shape[1:]) for s in init)
+            for token in prefix[:, :-1].unbind(1):
+                _, state, _ = self._step(token, m, mask, key, state)
+        logits, state, _ = self._step(prefix[:, -1], m, mask, key, state)
+        rows = [tuple(p) for p in prefix.tolist()]
+        cache["states"] = {r: tuple(s[i : i + 1] for s in state) for i, r in enumerate(rows)}
+        self._beam_cache = cache
+        return self._allowed(logits).log_softmax(1)
 
     @torch.no_grad()
     def generate_with_attention(self, img, img_mask, max_len=200):

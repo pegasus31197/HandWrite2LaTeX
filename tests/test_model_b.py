@@ -140,3 +140,20 @@ def test_attention_viz_uses_ema_and_val_root(vocab, tmp_path):
     )
     render(ckpt, out, split="train")
     render(ckpt, out, split="val", data_root=processed)
+
+
+@torch.no_grad()
+def test_model_b_cached_beam_steps_match_full_decode(vocab):
+    torch.manual_seed(0)
+    model = build_model(SMALL, vocab).eval()
+    x, mask = samples()
+    for i in range(2):  # 換一張圖時快取要失效
+        mem, pad = model.encode(x[i : i + 1], mask[i : i + 1])
+        seqs = torch.full((3, 1), SOS_ID)
+        for _ in range(6):
+            n = len(seqs)
+            args = (mem.expand(n, *mem.shape[1:]), pad.expand(n, *pad.shape[1:]))
+            full = model._allowed(model.decode(seqs, *args)[:, -1]).log_softmax(1)
+            torch.testing.assert_close(model.next_token_logprobs(seqs, *args), full)
+            # 像 beam search 一樣重排、複製父節點，再接 1 個 token
+            seqs = torch.cat([seqs[torch.tensor([2, 0, 0])], torch.randint(4, 20, (3, 1))], 1)
