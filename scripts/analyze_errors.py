@@ -247,7 +247,10 @@ def analyze(samples: Sequence[Sample], *, min_count: int = 20, top: int = 15) ->
 def compare(a: Sequence[Sample], b: Sequence[Sample]) -> dict:
     """兩組預測逐筆比較（以 id 對應；兩邊的 id 與標註必須一致）。"""
     bmap = {s.id: s for s in b}
-    if len(bmap) != len(b) or {s.id for s in a} != set(bmap):
+    aids = {s.id for s in a}
+    if len(aids) != len(a) or len(bmap) != len(b):
+        raise ValueError("預測 tsv 有重複的 id")
+    if aids != set(bmap):
         raise ValueError("兩個 tsv 的 id 不一致")
     counts = Counter()
     only_a: list[tuple[Sample, Sample]] = []

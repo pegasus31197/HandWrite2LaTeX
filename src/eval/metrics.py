@@ -49,6 +49,8 @@ def _distances(preds: Sequence[str], refs: Sequence[str]) -> tuple[list[int], in
         ref_tokens = to_tokens(ref)
         dists.append(edit_distance(to_tokens(pred), ref_tokens))
         total_ref += len(ref_tokens)
+    if total_ref == 0:
+        raise ValueError("標註 token 總數為 0，無法計算指標")
     return dists, total_ref
 
 
@@ -68,16 +70,12 @@ def within_k(preds: Sequence[str], refs: Sequence[str], k: int) -> float:
 def ser(preds: Sequence[str], refs: Sequence[str]) -> float:
     """Symbol error rate（corpus-level）：Σ edit distance / Σ 標註 token 數。"""
     dists, total_ref = _distances(preds, refs)
-    if total_ref == 0:
-        raise ValueError("標註 token 總數為 0，無法計算 SER")
     return sum(dists) / total_ref
 
 
 def compute_metrics(preds: Sequence[str], refs: Sequence[str]) -> dict[str, float]:
     """一次算完主表的所有指標（edit distance 只算一次）。"""
     dists, total_ref = _distances(preds, refs)
-    if total_ref == 0:
-        raise ValueError("標註 token 總數為 0，無法計算 SER")
     n = len(dists)
     return {
         "exp_rate": sum(d == 0 for d in dists) / n,
