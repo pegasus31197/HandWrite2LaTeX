@@ -27,13 +27,16 @@ __all__ = [
     "ModelStore",
     "describe",
     "load_model",
+    "model_index",
     "recognize",
     "scan_models",
 ]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODEL_NAMES = {"a": "A：GRU", "b": "B：GRU + attention", "c": "C：Transformer", "d": "D：TrOCR"}
-_BEST = re.compile(r"^(?P<model>[a-z])_(?P<data>\w+?)_ep(?P<epoch>\d+)_exp(?P<exp>\d+(?:\.\d+)?)$")
+_BEST = re.compile(
+    r"^(?P<model>[a-z])_(?P<data>[\w-]+?)_ep(?P<epoch>\d+)_exp(?P<exp>\d+(?:\.\d+)?)$"
+)
 
 
 @dataclass(frozen=True)
@@ -62,8 +65,29 @@ def scan_models(folder: str | Path) -> list[ModelEntry]:
         m = _BEST.match(p.stem)
         return (m["model"], -float(m["exp"]), str(p)) if m else ("~", 0.0, str(p))
 
-    paths = sorted((p for p in root.rglob("*.pt") if p.is_file()), key=key)
+    base = root.resolve()
+    paths = sorted(
+        (
+            p
+            for p in root.rglob("*.pt")
+            if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(base)
+        ),
+        key=key,
+    )
     return [ModelEntry(p, describe(p, root)) for p in paths]
+
+
+def model_index(root: Path, subfolder: str = ".") -> dict[str, ModelEntry]:
+    """root 是啟動時已解析的絕對路徑。網頁輸入只用來篩選清單。"""
+    group = Path(subfolder)
+    if group.anchor or ".." in group.parts or root.resolve() != root:
+        return {}
+    index = {}
+    for entry in scan_models(root):
+        rel = entry.path.relative_to(root)
+        if rel.parent.is_relative_to(group):
+            index[rel.as_posix()] = entry
+    return index
 
 
 def load_model(path: str | Path, device: str | torch.device = "cpu") -> torch.nn.Module:

@@ -4,7 +4,7 @@
     python -m src.demo.app --models runs/d_crohme  # 直接指向訓練輸出資料夾
 
 - 模型資料夾：放進（或換掉）訓練輸出的 ``*.pt``，按「重新掃描」就會出現在下拉選單；
-  同名檔案被覆蓋時，下次辨識會自動重新載入。可以在畫面上直接改資料夾路徑。
+  同名檔案被覆蓋時，下次辨識會自動重新載入。畫面上可篩選模型根目錄內的子資料夾。
 - 輸入：現場手寫（畫布）或照片（上傳、相機、剪貼簿），都經過 ``src/data/preprocess.py``。
 - 輸出：LaTeX、KaTeX 渲染、SymPy 計算 / 化簡（能解析才顯示），
   以及旁邊的符號方塊編輯器：從元件庫拖曳替換、插入、刪除、調換符號，結果即時更新。
@@ -24,7 +24,7 @@ from PIL import Image
 
 from src.data.normalize import normalize, tokenize
 from src.data.preprocess import image_from_raster
-from src.demo.models import REPO_ROOT, ModelStore, recognize, scan_models
+from src.demo.models import REPO_ROOT, ModelStore, model_index, recognize
 from src.demo.palette import LABELS, build_palette
 from src.demo.sympy_eval import evaluate
 
@@ -52,22 +52,15 @@ def show_results(tokens: list[str]) -> tuple[str, str, str]:
     return latex, rendered, calc
 
 
-def _short(path: Path) -> str:
-    """能寫成相對於目前資料夾的路徑就用相對路徑（畫面上比較好讀）。"""
-    try:
-        return Path(path).resolve().relative_to(Path.cwd().resolve()).as_posix()
-    except ValueError:
-        return str(path)
-
-
 def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
+    root = models_dir.resolve()
     store = ModelStore(device)
     palette = build_palette(REPO_ROOT / "vocab.txt")
     editor_js = (HERE / "editor.js").read_text(encoding="utf-8")
     editor_css = (HERE / "editor.css").read_text(encoding="utf-8")
 
     def choices(folder: str) -> list[tuple[str, str]]:
-        return [(e.label, str(e.path)) for e in scan_models(folder)]
+        return [(entry.label, key) for key, entry in model_index(root, folder).items()]
 
     def refresh(folder: str, current: str | None):
         items = choices(folder)
@@ -76,11 +69,11 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         if items:
             msg = f"找到 {len(items)} 個模型。"
         else:
-            msg = f"⚠️ `{folder}` 裡沒有 `.pt` 檔：把訓練輸出的 checkpoint 放進去再按「重新掃描」。"
+            msg = "找不到模型。請填入模型根目錄內的子資料夾名稱，或填 . 顯示全部模型。"
         return gr.update(choices=items, value=value), msg
 
     def run(
-        image: Any, model_path: str | None, beam: int, int8: bool, photo: bool
+        image: Any, folder: str, model_key: str | None, beam: int, int8: bool, photo: bool
     ) -> tuple[Any, ...]:
         if image is None:
             raise gr.Error("沒有輸入：請先手寫或選一張照片。")
@@ -88,15 +81,17 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
             image = image.get("composite")
             if image is None:
                 raise gr.Error("畫布是空的。")
-        if not model_path or not Path(model_path).exists():
-            raise gr.Error("請先選一個模型（模型資料夾裡要有 .pt 檔，必要時按「重新掃描」）。")
         img = image_from_raster(
             image if isinstance(image, Image.Image) else Image.fromarray(image), photo=photo
         )
         if img.getbbox() is None:
             raise gr.Error("看不到筆跡：請寫大一點、或換一張對比更清楚的照片。")
+        # 載入前重新核對伺服器清單，不將下拉選單送來的值當作檔案路徑。
+        entry = model_index(root, folder).get(model_key) if model_key else None
+        if entry is None:
+            raise gr.Error("請重新掃描並選擇清單內的模型。")
         t0 = time.perf_counter()
-        model = store.get(model_path, int8=int8)
+        model = store.get(entry.path, int8=int8)
         t1 = time.perf_counter()
         pred = recognize(model, img, beam_size=int(beam))
         t2 = time.perf_counter()
@@ -127,12 +122,12 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                 with gr.Group():
                     with gr.Row():
                         folder = gr.Textbox(
-                            _short(models_dir),
-                            label="模型資料夾（換掉裡面的 .pt 就換模型）",
+                            ".",
+                            label="模型子資料夾（. 顯示全部）",
                             scale=4,
                         )
                         rescan = gr.Button("🔄 重新掃描", scale=1, min_width=100)
-                    model = gr.Dropdown(label="模型", choices=choices(str(models_dir)))
+                    model = gr.Dropdown(label="模型", choices=choices("."))
                     status = gr.Markdown()
                     with gr.Row():
                         beam = gr.Slider(
@@ -180,13 +175,13 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
 
         outputs = [editor, pre, latex, rendered, calc, info]
         go_sketch.click(
-            lambda im, m, b, q: run(im, m, b, q, photo=False),
-            [sketch, model, beam, int8],
+            lambda im, f, m, b, q: run(im, f, m, b, q, photo=False),
+            [sketch, folder, model, beam, int8],
             outputs,
         )
         go_photo.click(
-            lambda im, m, b, q: run(im, m, b, q, photo=True),
-            [photo, model, beam, int8],
+            lambda im, f, m, b, q: run(im, f, m, b, q, photo=True),
+            [photo, folder, model, beam, int8],
             outputs,
         )
         editor.change(on_edit, editor, [latex, rendered, calc])
