@@ -10,6 +10,7 @@ import torch.nn.functional as F  # noqa: E402
 from src.data.normalize import tokenize  # noqa: E402
 from src.data.vocab import EOS_ID, PAD_ID, SOS_ID, UNK_ID, Vocab  # noqa: E402
 from src.models.base import Recognizer  # noqa: E402
+from src.models.beam_search import beam_search  # noqa: E402
 from src.models.model_a import GRURecognizer  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -113,12 +114,23 @@ def test_generate_greedy_respects_max_len(model, vocab):
         assert all(t in vocab and not t.startswith("<") for t in tokens)
 
 
-def test_beam_search_not_yet_available(model):
-    img, mask = make_images([32])
-    with pytest.raises(NotImplementedError):
-        model.generate(img, mask, beam_size=2)
-    with pytest.raises(NotImplementedError):
-        model.generate(img, mask, beam_size=5)
+def test_beam1_matches_greedy(model):
+    img, mask = make_images([64, 48, 32])
+    greedy_out = model.generate(img, mask, beam_size=1, max_len=12)
+    assert beam_search(model, img, mask, beam_size=1, max_len=12) == greedy_out
+
+
+def test_generate_uses_beam_search(model, vocab):
+    img, mask = make_images([64, 40])
+    out = model.generate(img, mask, beam_size=4, max_len=10)
+    assert out == beam_search(model, img, mask, beam_size=4, max_len=10)
+    assert len(out) == 2
+    for s in out:
+        tokens = s.split()
+        assert len(tokens) <= 10
+        assert all(t in vocab and not t.startswith("<") for t in tokens)
+    with pytest.raises(ValueError):
+        model.generate(img, mask, beam_size=0)
 
 
 def test_from_config(vocab):
@@ -143,10 +155,14 @@ def test_default_config_matches_yaml(vocab):
     from src.train.registry import build_model
     from src.train.train import load_config
 
-    cfg = load_config(REPO_ROOT / "configs" / "model_a.yaml")
-    model = build_model(cfg["model"], vocab)
+    base_cfg = load_config(REPO_ROOT / "configs" / "model_a.yaml")
+    model = build_model(base_cfg["model"], vocab)
     assert isinstance(model, GRURecognizer)
     assert model.embed_dim == 256 and model.hidden_dim == 256 and model.num_layers == 1
+
+    for name in ("model_a_pt.yaml", "model_a_ft.yaml"):
+        cfg = load_config(REPO_ROOT / "configs" / name)
+        assert cfg["model"] == base_cfg["model"]
 
 
 def test_overfits_two_samples(vocab):
@@ -177,3 +193,4 @@ def test_overfits_two_samples(vocab):
         opt.step()
     model.eval()
     assert model.generate(img, mask, beam_size=1, max_len=20) == labels
+    assert model.generate(img, mask, beam_size=5, max_len=20) == labels

@@ -9,8 +9,8 @@
 4. 每一步輸入 ``[embedding(y_{t-1}); context]``，經 GRU 後接 ``Linear(dropout([h_t; context]))``
    輸出 logits（不做 softmax）。
 
-推論：``generate`` 目前只支援 greedy（``beam_size=1``）；beam search 由 A–C 共用的實作提供
-（12/14），透過 ``encode`` + ``next_token_logprobs`` 這組單步介面接入。
+推論：``generate(beam_size=1)`` 是 batch 版的 greedy；``beam_size > 1`` 交給 A–C 共用的
+``src/models/beam_search.py``，透過 ``encode`` + ``next_token_logprobs`` 這組單步介面接入。
 """
 
 from typing import Any
@@ -21,6 +21,7 @@ from torch import Tensor, nn
 
 from src.data.vocab import EOS_ID, PAD_ID, SOS_ID, UNK_ID, Vocab
 from src.models.base import Recognizer
+from src.models.beam_search import beam_search
 from src.models.encoder import DenseNetEncoder
 
 __all__ = ["GRURecognizer"]
@@ -139,11 +140,14 @@ class GRURecognizer(Recognizer):
     def generate(
         self, img: Tensor, img_mask: Tensor, beam_size: int = 5, max_len: int = 200
     ) -> list[str]:
-        """推論（呼叫前請先 ``model.eval()``）。目前只支援 ``beam_size=1``（greedy）。"""
+        """推論（呼叫前請先 ``model.eval()``）。
+
+        ``beam_size=1`` 為 batch 版 greedy，``beam_size > 1`` 用 A–C 共用的 beam search。
+        """
+        if beam_size > 1:
+            return beam_search(self, img, img_mask, beam_size=beam_size, max_len=max_len)
         if beam_size != 1:
-            raise NotImplementedError(
-                "模型 A 的 beam search 會改用 A–C 共用的實作（12/14）；目前請用 beam_size=1"
-            )
+            raise ValueError(f"beam_size 須 ≥ 1，收到 {beam_size}")
         memory, memory_mask = self.encode(img, img_mask)
         b = img.shape[0]
         seq = torch.full((b, 1), SOS_ID, dtype=torch.long, device=img.device)
