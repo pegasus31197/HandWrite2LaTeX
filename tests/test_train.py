@@ -446,6 +446,29 @@ def test_score_checkpoint_ema_and_other_data_root(processed, tmp_path):
     assert r["tsv"] == str(tmp_path / "run" / "last_crohme_dev_val_greedy.tsv")
 
 
+def test_score_and_time_respect_val_root(processed, tmp_path):
+    from src.data.vocab import Vocab
+    from src.train.score_checkpoint import resolve_data_root, score_checkpoint
+    from src.train.time_inference import time_inference
+
+    # 預訓練目錄不含 val；unseen 仍須以預訓練的 train.tsv 比對。
+    root = tmp_path / "pretrain"
+    root.mkdir()
+    (root / "train.tsv").write_bytes((processed / "train.tsv").read_bytes())
+    data = {"root": str(root), "val_root": str(processed)}
+    cfg = {"data": data, "model": SMALL_MODEL, "train": {}}
+    model = build_model(SMALL_MODEL, Vocab.from_file("vocab.txt"))
+    path = tmp_path / "best.pt"
+    checkpoint.save({"config": cfg, "model": model.state_dict()}, path)
+    r = score_checkpoint(path, split="val", device="cpu", num_workers=0, max_len=2)
+    assert r["n"] == 1 and r["unseen_ref"] == str(root / "train.tsv")
+    r = time_inference(path, split="val", threads=torch.get_num_threads(), warmup=0, max_len=2)
+    assert r["n"] == 1
+    assert resolve_data_root(data, "val", tmp_path) == tmp_path
+    assert resolve_data_root(data, "train") == resolve_data_root(data, "test") == root
+    assert resolve_data_root({"root": str(root)}, "val") == root
+
+
 def test_time_inference(processed, tmp_path, capsys):
     from src.train.time_inference import main as time_main
     from src.train.time_inference import time_inference

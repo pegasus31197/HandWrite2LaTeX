@@ -23,7 +23,7 @@ from typing import Any
 import torch
 
 from src.data.dataset import CrohmeDataset, collate
-from src.train.score_checkpoint import load_model
+from src.train.score_checkpoint import load_model, resolve_data_root
 
 __all__ = ["cpu_name", "time_inference"]
 
@@ -73,7 +73,7 @@ def time_inference(
     torch.set_num_threads(threads)
     dev = torch.device("cpu")
     model, state, weights = load_model(checkpoint_path, dev)
-    root = Path(data_root) if data_root else Path(state["config"]["data"]["root"])
+    root = resolve_data_root(state["config"]["data"], split, data_root)
     ds = CrohmeDataset(root, split, vocab=None)
     n = len(ds) if limit is None else min(limit, len(ds))
     if n == 0:
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="CPU 推論時間（batch 1、只計 generate）")
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
-    parser.add_argument("--data", help="覆寫 checkpoint 設定裡的 data.root")
+    parser.add_argument("--data", help="覆寫資料路徑（val 預設優先用 data.val_root）")
     parser.add_argument("--beam", type=int, default=5, help="beam size（規格 5；1 = greedy）")
     parser.add_argument("--max-len", type=int, default=200)
     parser.add_argument("--threads", type=int, default=4, help="torch.set_num_threads（規格 4）")

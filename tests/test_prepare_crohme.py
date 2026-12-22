@@ -67,6 +67,25 @@ def test_end_to_end(tmp_path, capsys):
         assert img.getextrema() == (0, 0)
 
 
+def test_bad_coordinates_keep_test_truth_only(tmp_path):
+    train, test = make_raw(tmp_path / "raw")
+    for folder, name in [(train, "bad_train"), (test, "bad_test")]:
+        (folder / f"{name}.inkml").write_text(
+            '<ink><annotation type="truth">$x^2$</annotation><trace>3</trace></ink>',
+            encoding="utf-8",
+        )
+    (test / "broken.inkml").write_text("<ink>", encoding="utf-8")
+    out = tmp_path / "out"
+    assert main(["--train", str(train), "--test", str(test), "--out", str(out)]) == 0
+    for split in ("train", "val"):
+        assert "bad_train" not in dict(read_tsv(out / f"{split}.tsv"))
+    labels = dict(read_tsv(out / "test.tsv"))
+    assert labels["bad_test"] == "x^{2}" and "broken" not in labels
+    assert load_ink_file(out / "test_ink.jsonl.gz")["bad_test"] == []
+    with Image.open(out / "test/bad_test.png") as img:
+        assert img.getbbox() is None
+
+
 def test_refuses_overwrite_without_force(tmp_path, capsys):
     train_dir, test_dir = make_raw(tmp_path / "raw")
     args = ["--train", str(train_dir), "--test", str(test_dir), "--out", str(tmp_path / "out")]

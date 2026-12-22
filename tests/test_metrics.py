@@ -105,7 +105,11 @@ def test_single_string_raises():
         exp_rate("x", "x")
 
 
-def test_ser_zero_reference_tokens_raises():
+def test_zero_reference_tokens_raises():
+    with pytest.raises(ValueError):
+        exp_rate([""], [" "])
+    with pytest.raises(ValueError):
+        within_k(["a", ""], ["", " "], 1)
     with pytest.raises(ValueError):
         ser(["a"], [""])
     with pytest.raises(ValueError):
