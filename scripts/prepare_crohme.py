@@ -36,7 +36,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.data.inkml import Ink, find_inkml, read_inkml, save_ink_file, strip_math_delimiters
+from src.data.inkml import (
+    Ink,
+    InkmlSample,
+    find_inkml,
+    read_inkml,
+    read_truth,
+    save_ink_file,
+    strip_math_delimiters,
+)
 from src.data.labels import Fix, apply_fix, load_fixes, strip_redundant_braces
 from src.data.normalize import normalize, tokenize
 from src.data.render import fit_ink, render, simplify_ink
@@ -81,7 +89,10 @@ def load_samples(
             raw = read_inkml(path)
         except (ET.ParseError, ValueError) as e:
             problems["XML 或座標格式錯誤"].append(f"{path}: {e}")
-            continue
+            if not is_test or isinstance(e, ET.ParseError):
+                continue
+            # 座標解析失敗，但 XML 可讀。沿用空白測試影像與標註修正流程。
+            raw = InkmlSample(id=path.stem, ink=[], truth=read_truth(path))
         if raw.truth is None or not raw.truth.strip():
             problems["缺少 truth 標註"].append(raw.id)
             continue

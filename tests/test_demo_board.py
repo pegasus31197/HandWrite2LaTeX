@@ -85,7 +85,9 @@ def test_load_recognizer_and_full_path(tmp_path):
     # 兩種 checkpoint 格式：純 state_dict、含 "model" 鍵的 dict
     torch.save(model.state_dict(), tmp_path / "plain.pt")
     torch.save({"model": model.state_dict(), "epoch": 3}, tmp_path / "wrapped.pt")
-    for name in ["plain.pt", "wrapped.pt"]:
+    torch.save({"model": {}, "ema": model.state_dict()}, tmp_path / "ema.pt")
+    torch.save({"model": model.state_dict(), "ema": None}, tmp_path / "no_ema.pt")
+    for name in ["plain.pt", "wrapped.pt", "ema.pt", "no_ema.pt"]:
         loaded = load_recognizer("c", tmp_path / name)
         assert not loaded.training
         for (k, a), b in zip(model.state_dict().items(), loaded.state_dict().values(), strict=True):

@@ -31,7 +31,7 @@ from src.eval.metrics import compute_metrics
 from src.train import checkpoint
 from src.train.registry import build_model
 
-__all__ = ["LENGTH_BINS", "load_model", "score_checkpoint"]
+__all__ = ["LENGTH_BINS", "load_model", "resolve_data_root", "score_checkpoint"]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,6 +41,17 @@ LENGTH_BINS = ((1, 10), (11, 20), (21, 30), (31, 10**9))
 
 def _bin_name(lo: int, hi: int) -> str:
     return f"{lo}–{hi}" if hi < 10**9 else f"≥{lo}"
+
+
+def resolve_data_root(
+    data: dict[str, Any], split: str, data_root: str | Path | None = None
+) -> Path:
+    """手動指定的路徑優先。預訓練另設的 val_root 只適用於驗證集。"""
+    if data_root is not None:
+        return Path(data_root)
+    if split == "val" and data.get("val_root"):
+        return Path(data["val_root"])
+    return Path(data["root"])
 
 
 def load_model(
@@ -53,7 +64,7 @@ def load_model(
     state = checkpoint.load(checkpoint_path)
     vocab = Vocab.from_file(REPO_ROOT / "vocab.txt")
     model = build_model(state["config"]["model"], vocab).to(device)
-    weights = "ema" if state.get("ema") is not None else "model"
+    weights = checkpoint.inference_key(state)
     model.load_state_dict(state[weights])
     model.eval()
     return model, state, weights
@@ -82,7 +93,7 @@ def score_checkpoint(
     cfg = state["config"]
 
     cfg_root = Path(cfg["data"]["root"])
-    root = Path(data_root) if data_root else cfg_root
+    root = resolve_data_root(cfg["data"], split, data_root)
     ds = CrohmeDataset(root, split, vocab=None)
     loader = DataLoader(
         ds, batch_size=batch_size, num_workers=num_workers, collate_fn=collate, shuffle=False
@@ -158,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="checkpoint 在某個 split 上的評估指標")
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
-    parser.add_argument("--data", help="覆寫 checkpoint 設定裡的 data.root")
+    parser.add_argument("--data", help="覆寫資料路徑（val 預設優先用 data.val_root）")
     parser.add_argument("--device", help="預設有 GPU 就用 GPU")
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--max-len", type=int, default=200)

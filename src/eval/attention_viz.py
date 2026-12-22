@@ -4,15 +4,13 @@ import torch
 from PIL import Image, ImageChops, ImageDraw
 
 from src.data.dataset import CrohmeDataset, collate
-from src.train.score_checkpoint import load_model
+from src.train.score_checkpoint import load_model, resolve_data_root
 
 
 def render(path, output, index=0, data_root=None, split="val"):
     # load_model: last.pt 有 ema 時用 EMA 權重（與 val、best 檔一致），vocab 用 repo 根目錄的。
     model, state, _ = load_model(path, torch.device("cpu"))
-    data = state["config"]["data"]
-    # 預訓練的 data.root 沒有 val，val 在 data.val_root。
-    root = data_root or (data.get("val_root") if split == "val" else None) or data["root"]
+    root = resolve_data_root(state["config"]["data"], split, data_root)
     ds = CrohmeDataset(root, split, model.vocab)
     batch = collate([ds[index]])
     img = batch["img"]

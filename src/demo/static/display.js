@@ -38,6 +38,9 @@ const channel = openChannel('display', (msg) => {
     case 'pending':
       setState('pending');
       break;
+    case 'cancel':
+      setState(shown ? 'shown' : 'idle');
+      break;
     case 'result':
       showResult(msg.version, msg.result, msg.replay !== false);
       break;

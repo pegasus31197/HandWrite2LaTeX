@@ -108,6 +108,13 @@ def test_compare(tmp_path, capsys):
     assert "McNemar" in out and "差異不顯著" in out
 
 
+def test_compare_rejects_duplicate_ids_on_either_side():
+    row = Sample("a", "x", "x")
+    for a, b in [(2, 1), (1, 2), (2, 2)]:
+        with pytest.raises(ValueError, match="id"):
+            compare([row] * a, [row] * b)
+
+
 def test_extra_tail():
     r = analyze([Sample("a", "y>x", "y>x>x"), Sample("b", "x^{2}", "x")])
     assert r["extra_tail"] == 1 and r["early_stop"] == 1

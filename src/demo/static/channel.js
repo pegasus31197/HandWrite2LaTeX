@@ -3,6 +3,7 @@
 // board → display
 //   {type: 'ink', strokes, width, height, version}   筆跡有變（每個 animation frame 最多一次）
 //   {type: 'pending', version}                        開始辨識
+//   {type: 'cancel'}                                  筆跡改變，取消進行中的辨識
 //   {type: 'result', version, result}                 /api/recognize 的回應
 //   {type: 'error', version, message}
 //   {type: 'clear'}
