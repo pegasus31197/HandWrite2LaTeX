@@ -138,7 +138,8 @@ def train(
         shuffle=True,
         generator=sampler_gen,
         num_workers=workers,
-        persistent_workers=workers > 0,
+        # 每輪重建 worker，讓抽樣與線上增強都從該輪的 seed 開始，與續訓一致。
+        persistent_workers=False,
         pin_memory=dev.type == "cuda",
         collate_fn=partial(collate_d, tokenizer=model.tokenizer, max_len=tcfg["max_target_len"]),
         drop_last=False,
