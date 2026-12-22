@@ -20,6 +20,12 @@ def _build_a(config: dict[str, Any], vocab: Vocab) -> nn.Module:
     return GRURecognizer.from_config(config, vocab)
 
 
+def _build_b(config: dict[str, Any], vocab: Vocab) -> nn.Module:
+    from src.models.model_b import AttentionGRURecognizer
+
+    return AttentionGRURecognizer.from_config(config, vocab)
+
+
 def _build_c(config: dict[str, Any], vocab: Vocab) -> nn.Module:
     from src.models.model_c import TransformerRecognizer
 
@@ -28,6 +34,7 @@ def _build_c(config: dict[str, Any], vocab: Vocab) -> nn.Module:
 
 MODEL_BUILDERS: dict[str, Callable[[dict[str, Any], Vocab], nn.Module]] = {
     "a": _build_a,
+    "b": _build_b,
     "c": _build_c,
 }
 
