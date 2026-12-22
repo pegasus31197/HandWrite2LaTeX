@@ -1,0 +1,220 @@
+"""手寫數學式辨識 Demo（Gradio；負責：楊昕）。
+
+    python -m src.demo.app                         # 模型資料夾預設 demo_models/
+    python -m src.demo.app --models runs/d_crohme  # 直接指向訓練輸出資料夾
+
+- 模型資料夾：放進（或換掉）訓練輸出的 ``*.pt``，按「重新掃描」就會出現在下拉選單；
+  同名檔案被覆蓋時，下次辨識會自動重新載入。可以在畫面上直接改資料夾路徑。
+- 輸入：現場手寫（畫布）或照片（上傳、相機、剪貼簿），都經過 ``src/data/preprocess.py``。
+- 輸出：LaTeX、KaTeX 渲染、SymPy 計算 / 化簡（能解析才顯示），
+  以及旁邊的符號方塊編輯器：從元件庫拖曳替換、插入、刪除、調換符號，結果即時更新。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import gradio as gr
+from PIL import Image
+
+from src.data.normalize import normalize, tokenize
+from src.data.preprocess import image_from_raster
+from src.demo.models import REPO_ROOT, ModelStore, recognize, scan_models
+from src.demo.palette import LABELS, build_palette
+from src.demo.sympy_eval import evaluate
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_MODELS = REPO_ROOT / "demo_models"
+KATEX = [{"left": "$$", "right": "$$", "display": True}]
+
+
+def editor_value(tokens: list[str], origin: str) -> str:
+    return json.dumps({"tokens": tokens, "origin": origin, "seq": time.time_ns()})
+
+
+def tokens_to_latex(tokens: list[str]) -> str:
+    return normalize(" ".join(tokens)) if tokens else ""
+
+
+def show_results(tokens: list[str]) -> tuple[str, str, str]:
+    """token → （LaTeX 文字、渲染、SymPy 結果）。"""
+    latex = tokens_to_latex(tokens)
+    if not latex:
+        return "", "", ""
+    rendered = f"$${latex}$$"
+    r = evaluate(latex)
+    calc = f"**{r.text}**\n\n$${r.latex}$$" if r else ""
+    return latex, rendered, calc
+
+
+def _short(path: Path) -> str:
+    """能寫成相對於目前資料夾的路徑就用相對路徑（畫面上比較好讀）。"""
+    try:
+        return Path(path).resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
+    store = ModelStore(device)
+    palette = build_palette(REPO_ROOT / "vocab.txt")
+    editor_js = (HERE / "editor.js").read_text(encoding="utf-8")
+    editor_css = (HERE / "editor.css").read_text(encoding="utf-8")
+
+    def choices(folder: str) -> list[tuple[str, str]]:
+        return [(e.label, str(e.path)) for e in scan_models(folder)]
+
+    def refresh(folder: str, current: str | None):
+        items = choices(folder)
+        paths = [p for _, p in items]
+        value = current if current in paths else (paths[0] if paths else None)
+        if items:
+            msg = f"找到 {len(items)} 個模型。"
+        else:
+            msg = f"⚠️ `{folder}` 裡沒有 `.pt` 檔：把訓練輸出的 checkpoint 放進去再按「重新掃描」。"
+        return gr.update(choices=items, value=value), msg
+
+    def run(
+        image: Any, model_path: str | None, beam: int, int8: bool, photo: bool
+    ) -> tuple[Any, ...]:
+        if image is None:
+            raise gr.Error("沒有輸入：請先手寫或選一張照片。")
+        if isinstance(image, dict):  # Sketchpad：{"background", "layers", "composite"}
+            image = image.get("composite")
+            if image is None:
+                raise gr.Error("畫布是空的。")
+        if not model_path or not Path(model_path).exists():
+            raise gr.Error("請先選一個模型（模型資料夾裡要有 .pt 檔，必要時按「重新掃描」）。")
+        img = image_from_raster(
+            image if isinstance(image, Image.Image) else Image.fromarray(image), photo=photo
+        )
+        if img.getbbox() is None:
+            raise gr.Error("看不到筆跡：請寫大一點、或換一張對比更清楚的照片。")
+        t0 = time.perf_counter()
+        model = store.get(model_path, int8=int8)
+        t1 = time.perf_counter()
+        pred = recognize(model, img, beam_size=int(beam))
+        t2 = time.perf_counter()
+        tokens = tokenize(pred)
+        latex, rendered, calc = show_results(tokens)
+        load = f"載入 {1000 * (t1 - t0):.0f} ms，" if t1 - t0 > 0.05 else ""
+        info = f"{load}辨識 {1000 * (t2 - t1):.0f} ms（{store.device}，beam {int(beam)}" + (
+            "，int8）" if int8 else "）"
+        )
+        return editor_value(tokens, "model"), img, latex, rendered, calc, info
+
+    def on_edit(value: str) -> tuple[str, str, str]:
+        try:
+            tokens = json.loads(value or "{}").get("tokens", [])
+        except json.JSONDecodeError:
+            tokens = []
+        return show_results([str(t) for t in tokens])
+
+    def on_latex(text: str) -> tuple[str, str, str, str]:
+        tokens = tokenize(normalize(text or ""))
+        latex, rendered, calc = show_results(tokens)
+        return editor_value(tokens, "text"), latex, rendered, calc
+
+    with gr.Blocks(title="手寫數學式辨識 Demo") as demo:
+        gr.Markdown("## ✍️ 手寫數學式辨識 → LaTeX")
+        with gr.Row(equal_height=False):
+            with gr.Column(scale=5):
+                with gr.Group():
+                    with gr.Row():
+                        folder = gr.Textbox(
+                            _short(models_dir),
+                            label="模型資料夾（換掉裡面的 .pt 就換模型）",
+                            scale=4,
+                        )
+                        rescan = gr.Button("🔄 重新掃描", scale=1, min_width=100)
+                    model = gr.Dropdown(label="模型", choices=choices(str(models_dir)))
+                    status = gr.Markdown()
+                    with gr.Row():
+                        beam = gr.Slider(
+                            1, 5, value=1, step=1, label="beam size（1 = greedy，最快）"
+                        )
+                        int8 = gr.Checkbox(False, label="int8 加速（CPU，只限模型 D）")
+                with gr.Tabs():
+                    with gr.Tab("✍️ 現場手寫"):
+                        sketch = gr.Sketchpad(
+                            label="在這裡寫算式（先點左邊的 🖌 畫筆）",
+                            type="pil",
+                            canvas_size=(1000, 360),
+                            brush=gr.Brush(default_size=6, colors=["#000000"], color_mode="fixed"),
+                            layers=False,
+                        )
+                        go_sketch = gr.Button("辨識手寫", variant="primary")
+                    with gr.Tab("📷 照片"):
+                        photo = gr.Image(
+                            label="上傳或拍一張手寫算式",
+                            type="pil",
+                            sources=["upload", "webcam", "clipboard"],
+                        )
+                        go_photo = gr.Button("辨識照片", variant="primary")
+                pre = gr.Image(
+                    label="模型實際看到的影像（前處理後）", height=120, interactive=False
+                )
+                info = gr.Markdown()
+            with gr.Column(scale=6):
+                rendered = gr.Markdown(latex_delimiters=KATEX, min_height=70)
+                latex = gr.Textbox(
+                    label="LaTeX（可直接修改，按 Enter 套用到下方方塊）",
+                    lines=1,
+                    buttons=["copy"],
+                )
+                calc = gr.Markdown(latex_delimiters=KATEX)
+                gr.Markdown("**符號方塊**：拖曳元件庫的符號到方塊上即可替換")
+                editor = gr.HTML(
+                    editor_value([], "model"),
+                    html_template='<div class="hme-editor"></div>',
+                    css_template=editor_css,
+                    js_on_load=editor_js,
+                    palette=json.dumps(palette, ensure_ascii=False),
+                    labels=json.dumps(LABELS, ensure_ascii=False),
+                )
+
+        outputs = [editor, pre, latex, rendered, calc, info]
+        go_sketch.click(
+            lambda im, m, b, q: run(im, m, b, q, photo=False),
+            [sketch, model, beam, int8],
+            outputs,
+        )
+        go_photo.click(
+            lambda im, m, b, q: run(im, m, b, q, photo=True),
+            [photo, model, beam, int8],
+            outputs,
+        )
+        editor.change(on_edit, editor, [latex, rendered, calc])
+        latex.submit(on_latex, latex, [editor, latex, rendered, calc])
+        rescan.click(refresh, [folder, model], [model, status])
+        folder.submit(refresh, [folder, model], [model, status])
+        demo.load(refresh, [folder, model], [model, status])
+    return demo
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    parser = argparse.ArgumentParser(description="手寫數學式辨識 Demo")
+    parser.add_argument("--models", default=str(DEFAULT_MODELS), help="放 .pt 的資料夾")
+    parser.add_argument("--device", default="cpu", help="cpu / cuda")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=7860)
+    parser.add_argument("--share", action="store_true", help="產生公開網址（Gradio share）")
+    args = parser.parse_args(argv)
+    models_dir = Path(args.models)
+    models_dir.mkdir(parents=True, exist_ok=True)
+    print(f"模型資料夾：{models_dir.resolve()}（把 .pt 放進去，或用 --models 指定）")
+    demo = build_app(models_dir, args.device)
+    demo.launch(server_name=args.host, server_port=args.port, share=args.share)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
