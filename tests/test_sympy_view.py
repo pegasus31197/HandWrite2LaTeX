@@ -45,3 +45,33 @@ def test_evaluate(latex, expected):
 )
 def test_evaluate_returns_none(latex):
     assert evaluate(latex, timeout=10) is None
+
+
+def test_huge_power_times_out_without_freezing_server():
+    """9^{9^{9}} 的大整數運算不釋放 GIL：在子行程跑，逾時就結束，主行程（伺服器）照常回應。"""
+    import threading
+    import time
+
+    evaluate("1+1", timeout=30)  # 先等子行程啟動（不算在下面的時限內）
+    ticks = []
+    stop = threading.Event()
+
+    def heartbeat():  # 模擬伺服器的其他請求：主行程要能一直執行
+        while not stop.is_set():
+            ticks.append(time.perf_counter())
+            time.sleep(0.05)
+
+    t = threading.Thread(target=heartbeat)
+    t.start()
+    t0 = time.perf_counter()
+    try:
+        assert evaluate("9^{9^{9}}", timeout=0.5) is None
+        elapsed = time.perf_counter() - t0
+    finally:
+        stop.set()
+        t.join()
+    assert elapsed < 5
+    gaps = [b - a for a, b in zip(ticks, ticks[1:], strict=False)]
+    assert gaps and max(gaps) < 1.0  # 計算期間主行程沒有被卡住
+    # 子行程被結束後，下次呼叫自動重新啟動
+    assert evaluate("\\sqrt{16}", timeout=30) == {"kind": "value", "latex": "= 4"}
