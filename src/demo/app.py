@@ -8,11 +8,14 @@
 - 輸入：現場手寫（畫布）或照片（上傳、相機、剪貼簿），都經過 ``src/data/preprocess.py``。
 - 輸出：LaTeX、KaTeX 渲染、SymPy 計算 / 化簡（能解析才顯示），
   以及旁邊的符號方塊編輯器：從元件庫拖曳替換、插入、刪除、調換符號，結果即時更新。
+- 並排比較：同一張輸入一次交給多個模型（預設 A–D 各取 val 最高的一個），列出各自的
+  LaTeX、渲染與推論時間；缺 checkpoint 或還不能載入的模型會寫出原因並略過。
 """
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import sys
 import time
@@ -24,6 +27,7 @@ from PIL import Image
 
 from src.data.normalize import normalize, tokenize
 from src.data.preprocess import image_from_raster
+from src.demo.compare import MAX_COMPARE, coverage, default_selection, format_rows, run_compare
 from src.demo.models import REPO_ROOT, ModelStore, model_index, recognize
 from src.demo.palette import LABELS, build_palette
 from src.demo.sympy_eval import evaluate
@@ -31,6 +35,17 @@ from src.demo.sympy_eval import evaluate
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODELS = REPO_ROOT / "demo_models"
 KATEX = [{"left": "$$", "right": "$$", "display": True}]
+SYMPY_TIMEOUT = 2.0  # 秒；與書寫板（src/demo/sympy_view.py）相同
+# SymPy 可能算很久（例如 9^{9^{9}}），放在背景執行緒、逾時就不顯示；執行緒會自己跑完
+_sympy_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="sympy")
+
+
+def evaluate_with_timeout(latex: str, timeout: float = SYMPY_TIMEOUT):
+    """``sympy_eval.evaluate`` 加上逾時：逾時或出錯都回傳 None（規格：算不出來就不顯示）。"""
+    try:
+        return _sympy_pool.submit(evaluate, latex).result(timeout=timeout)
+    except Exception:
+        return None
 
 
 def editor_value(tokens: list[str], origin: str) -> str:
@@ -47,14 +62,14 @@ def show_results(tokens: list[str]) -> tuple[str, str, str]:
     if not latex:
         return "", "", ""
     rendered = f"$${latex}$$"
-    r = evaluate(latex)
+    r = evaluate_with_timeout(latex)
     calc = f"**{r.text}**\n\n$${r.latex}$$" if r else ""
     return latex, rendered, calc
 
 
 def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
     root = models_dir.resolve()
-    store = ModelStore(device)
+    store = ModelStore(device, capacity=MAX_COMPARE)
     palette = build_palette(REPO_ROOT / "vocab.txt")
     editor_js = (HERE / "editor.js").read_text(encoding="utf-8")
     editor_css = (HERE / "editor.css").read_text(encoding="utf-8")
@@ -62,7 +77,7 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
     def choices(folder: str) -> list[tuple[str, str]]:
         return [(entry.label, key) for key, entry in model_index(root, folder).items()]
 
-    def refresh(folder: str, current: str | None):
+    def refresh(folder: str, current: str | None, picked: list[str] | None = None):
         items = choices(folder)
         paths = [p for _, p in items]
         value = current if current in paths else (paths[0] if paths else None)
@@ -70,11 +85,13 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
             msg = f"找到 {len(items)} 個模型。"
         else:
             msg = "找不到模型。請填入模型根目錄內的子資料夾名稱，或填 . 顯示全部模型。"
-        return gr.update(choices=items, value=value), msg
+        index = model_index(root, folder)
+        keep = [k for k in (picked or []) if k in index]
+        compare_update = gr.update(choices=items, value=keep or default_selection(index))
+        return gr.update(choices=items, value=value), msg, compare_update, coverage(index)
 
-    def run(
-        image: Any, folder: str, model_key: str | None, beam: int, int8: bool, photo: bool
-    ) -> tuple[Any, ...]:
+    def prepare(image: Any, photo: bool) -> Image.Image:
+        """畫布 / 照片 → 前處理後的影像（黑底白字），沒有筆跡時丟出 gr.Error。"""
         if image is None:
             raise gr.Error("沒有輸入：請先手寫或選一張照片。")
         if isinstance(image, dict):  # Sketchpad：{"background", "layers", "composite"}
@@ -86,6 +103,12 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         )
         if img.getbbox() is None:
             raise gr.Error("看不到筆跡：請寫大一點、或換一張對比更清楚的照片。")
+        return img
+
+    def run(
+        image: Any, folder: str, model_key: str | None, beam: int, int8: bool, photo: bool
+    ) -> tuple[Any, ...]:
+        img = prepare(image, photo)
         # 載入前重新核對伺服器清單，不將下拉選單送來的值當作檔案路徑。
         entry = model_index(root, folder).get(model_key) if model_key else None
         if entry is None:
@@ -102,6 +125,21 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
             "，int8）" if int8 else "）"
         )
         return editor_value(tokens, "model"), img, latex, rendered, calc, info
+
+    def compare(
+        image: Any, folder: str, keys: list[str] | None, beam: int, int8: bool, photo: bool
+    ) -> tuple[Any, str]:
+        img = prepare(image, photo)
+        index = model_index(root, folder)  # 同 run：只用伺服器端重新掃描的清單
+        entries = [(k, index[k]) for k in (keys or []) if k in index]
+        if not entries:
+            raise gr.Error("請先在「並排比較的模型」勾選至少一個模型（必要時按重新掃描）。")
+        if len(entries) > MAX_COMPARE:
+            raise gr.Error(f"一次最多比較 {MAX_COMPARE} 個模型。")
+        rows = run_compare(
+            store, entries, img, beam_size=int(beam), recognize_fn=recognize, int8=int8
+        )
+        return img, format_rows(rows, beam_size=int(beam), device=str(store.device))
 
     def on_edit(value: str) -> tuple[str, str, str]:
         try:
@@ -134,6 +172,11 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                             1, 5, value=1, step=1, label="beam size（1 = greedy，最快）"
                         )
                         int8 = gr.Checkbox(False, label="int8 加速（CPU，只限模型 D）")
+                    compare_models = gr.CheckboxGroup(
+                        label=f"並排比較的模型（A–D 各取 val 最高的一個，最多 {MAX_COMPARE} 個）",
+                        choices=choices("."),
+                    )
+                    coverage_md = gr.Markdown()
                 with gr.Tabs():
                     with gr.Tab("✍️ 現場手寫"):
                         sketch = gr.Sketchpad(
@@ -143,14 +186,18 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                             brush=gr.Brush(default_size=6, colors=["#000000"], color_mode="fixed"),
                             layers=False,
                         )
-                        go_sketch = gr.Button("辨識手寫", variant="primary")
+                        with gr.Row():
+                            go_sketch = gr.Button("辨識手寫", variant="primary")
+                            cmp_sketch = gr.Button("並排比較手寫")
                     with gr.Tab("📷 照片"):
                         photo = gr.Image(
                             label="上傳或拍一張手寫算式",
                             type="pil",
                             sources=["upload", "webcam", "clipboard"],
                         )
-                        go_photo = gr.Button("辨識照片", variant="primary")
+                        with gr.Row():
+                            go_photo = gr.Button("辨識照片", variant="primary")
+                            cmp_photo = gr.Button("並排比較照片")
                 pre = gr.Image(
                     label="模型實際看到的影像（前處理後）", height=120, interactive=False
                 )
@@ -172,6 +219,11 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                     palette=json.dumps(palette, ensure_ascii=False),
                     labels=json.dumps(LABELS, ensure_ascii=False),
                 )
+        with gr.Accordion("並排比較結果", open=True):
+            compare_out = gr.Markdown(
+                "勾選上方「並排比較的模型」，再按「並排比較手寫」或「並排比較照片」。",
+                latex_delimiters=KATEX,
+            )
 
         outputs = [editor, pre, latex, rendered, calc, info]
         go_sketch.click(
@@ -184,11 +236,23 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
             [photo, folder, model, beam, int8],
             outputs,
         )
+        cmp_sketch.click(
+            lambda im, f, k, b, q: compare(im, f, k, b, q, photo=False),
+            [sketch, folder, compare_models, beam, int8],
+            [pre, compare_out],
+        )
+        cmp_photo.click(
+            lambda im, f, k, b, q: compare(im, f, k, b, q, photo=True),
+            [photo, folder, compare_models, beam, int8],
+            [pre, compare_out],
+        )
         editor.change(on_edit, editor, [latex, rendered, calc])
         latex.submit(on_latex, latex, [editor, latex, rendered, calc])
-        rescan.click(refresh, [folder, model], [model, status])
-        folder.submit(refresh, [folder, model], [model, status])
-        demo.load(refresh, [folder, model], [model, status])
+        scan_in = [folder, model, compare_models]
+        scan_out = [model, status, compare_models, coverage_md]
+        rescan.click(refresh, scan_in, scan_out)
+        folder.submit(refresh, scan_in, scan_out)
+        demo.load(refresh, scan_in, scan_out)
     return demo
 
 
