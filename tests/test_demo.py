@@ -13,7 +13,12 @@ from src.data.normalize import normalize, tokenize
 from src.data.preprocess import estimate_stroke_width, image_from_raster, otsu_threshold, to_gray
 from src.data.render import PADDING, TARGET_HEIGHT
 from src.demo.palette import SPECIAL_TOKENS, build_palette, token_label
-from src.demo.sympy_eval import evaluate, to_sympy
+
+try:
+    from src.demo.sympy_eval import evaluate, to_sympy
+except ModuleNotFoundError:  # 沒裝 sympy 時只略過 SymPy 的測試，其他照跑
+    evaluate = to_sympy = None
+needs_sympy = pytest.mark.skipif(evaluate is None, reason="需要 sympy")
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -71,6 +76,24 @@ def test_preprocess_empty_and_black_background():
     assert out.max() == 255 and np.median(out) == 0
 
 
+def test_preprocess_minus_and_dot_stay_thin():
+    """單一減號、點：不能把筆畫粗細當成內容高度放大成大色塊（訓練時筆畫約 3 px）。"""
+    from src.data.render import MAX_WIDTH, render
+
+    minus = Image.new("L", (1000, 360), 255)
+    ImageDraw.Draw(minus).line([(400, 180), (520, 180)], fill=0, width=8)
+    out = image_from_raster(minus)
+    ref = render([[(0, 0), (10, 0)]])  # 訓練資料的減號：高度 0 的筆跡
+    assert out.width == pytest.approx(ref.width, abs=4) and out.width <= MAX_WIDTH
+    assert out.height <= ref.height + 4  # 不是 1008×100 的白條
+    assert 1.5 <= estimate_stroke_width(np.asarray(out) > 127) <= 4.5
+
+    dot = Image.new("L", (1000, 360), 255)
+    ImageDraw.Draw(dot).ellipse([(495, 175), (505, 185)], fill=0)
+    out = image_from_raster(dot)
+    assert max(out.size) <= 2 * PADDING + 8 and np.asarray(out).max() == 255
+
+
 @pytest.mark.parametrize(
     "ink",
     [
@@ -111,6 +134,7 @@ def test_otsu_threshold_splits_two_levels():
 
 
 # ---------------- SymPy ----------------
+@needs_sympy
 @pytest.mark.parametrize(
     ("latex", "text", "expected"),
     [
@@ -135,6 +159,7 @@ def test_evaluate_supported(latex, text, expected):
     assert r is not None and r.text == text and r.latex == expected
 
 
+@needs_sympy
 @pytest.mark.parametrize(
     "latex", ["\\int_{0}^{1}xdx", "\\sum_{i=1}^{n}i", "x+", "x\\pm1", "\\frac{1}{0}", "x+1", ""]
 )
@@ -142,12 +167,14 @@ def test_evaluate_unsupported_returns_none(latex):
     assert evaluate(latex) is None  # 規格：無法解析或沒有結果就不顯示、不報錯
 
 
+@needs_sympy
 def test_all_polynomial_roots_are_shown():
     result = evaluate("x(x-1)(x-2)(x-3)(x-4)(x-5)(x-6)=0")
     assert result is not None
     assert set(result.latex.split(r",\ ")) == {f"x = {n}" for n in range(7)}
 
 
+@needs_sympy
 def test_to_sympy_raises_on_bad_input():
     assert evaluate("3!!!") is None
     with pytest.raises(ValueError):
@@ -330,6 +357,7 @@ def test_load_model_dispatches_by_config(tmp_path, monkeypatch):
 # ---------------- app ----------------
 def test_app_helpers_and_build(tmp_path):
     pytest.importorskip("gradio")
+    pytest.importorskip("sympy")
     from src.demo import app
 
     latex, rendered, calc = app.show_results(["x", "^", "{", "2", "}", "-", "1"])
