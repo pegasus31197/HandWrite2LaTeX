@@ -17,7 +17,7 @@ from typing import Any
 
 import torch
 
-__all__ = ["FORMAT", "best_name", "capture_rng", "load", "restore_rng", "save"]
+__all__ = ["FORMAT", "best_name", "capture_rng", "inference_key", "load", "restore_rng", "save"]
 
 FORMAT = 1
 
@@ -35,6 +35,11 @@ def load(path: str | Path) -> dict[str, Any]:
     if not isinstance(obj, dict) or obj.get("format") != FORMAT:
         raise ValueError(f"{path} 不是這個訓練框架存的 checkpoint（format {FORMAT}）")
     return obj
+
+
+def inference_key(state: dict[str, Any]) -> str:
+    """驗證、評分與展示採用相同權重。best 檔已把選定的權重存入 model。"""
+    return "ema" if state.get("ema") is not None else "model"
 
 
 def best_name(model: str, data: str, epoch: int, exp_rate: float) -> str:
