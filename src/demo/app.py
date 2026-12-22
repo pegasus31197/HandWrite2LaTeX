@@ -37,7 +37,7 @@ KATEX = [{"left": "$$", "right": "$$", "display": True}]
 SYMPY_TIMEOUT = 2.0  # 秒；與書寫板（src/demo/sympy_view.py）相同
 # SymPy 可能算很久（例如 9^{9^{9}}），而且大整數運算不釋放 GIL，用執行緒會卡住整個伺服器，
 # 所以放在子行程跑，逾時就結束子行程、不顯示計算結果（見 sympy_worker.py）
-_sympy_worker = SympyWorker()
+_sympy_worker = SympyWorker("src.demo.sympy_eval:evaluate")
 
 
 def evaluate_with_timeout(latex: str, timeout: float = SYMPY_TIMEOUT):

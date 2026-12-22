@@ -198,7 +198,7 @@ def test_sympy_worker_times_out_without_blocking():
 
     from src.demo.sympy_worker import SympyWorker
 
-    worker = SympyWorker()
+    worker = SympyWorker("src.demo.sympy_eval:evaluate")
     try:
         r = worker.evaluate("x^{2}-1", timeout=30)  # 第一次：等子行程啟動
         assert r is not None and r.text == "因式分解"

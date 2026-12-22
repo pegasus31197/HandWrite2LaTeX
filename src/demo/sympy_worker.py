@@ -1,15 +1,17 @@
 """在獨立的子行程跑 SymPy，超過時限就結束子行程（Demo 用）。
 
 為什麼不用執行緒加逾時：像 ``9^{9^{9}}`` 這種式子，Python 的大整數運算是一整段 C 程式碼、
-不會釋放 GIL，背景執行緒算的時候整個 Gradio 伺服器（包含網頁請求）都會卡住，逾時也沒用。
+不會釋放 GIL，背景執行緒算的時候整個伺服器（包含網頁請求）都會卡住，逾時也沒用。
 放在子行程就不會影響伺服器；逾時時把子行程結束掉，下次呼叫再重新啟動。
 
-子行程用 ``spawn`` 啟動（Windows 只有這種），第一次呼叫會等它 import 完 SymPy，
-這段等待不算在計算時限內。
+用法：``SympyWorker("模組:函式")``，函式收一個 LaTeX 字串、回傳可以 pickle 的結果；
+函式拋例外時回傳 None。子行程用 ``spawn`` 啟動（Windows 只有這種），第一次呼叫會等它
+import 完 SymPy，這段等待不算在計算時限內。
 """
 
 from __future__ import annotations
 
+import importlib
 import multiprocessing as mp
 import threading
 from typing import Any
@@ -17,9 +19,9 @@ from typing import Any
 __all__ = ["SympyWorker"]
 
 
-def _serve(conn: Any) -> None:  # 子行程
-    from src.demo.sympy_eval import evaluate
-
+def _serve(conn: Any, target: str) -> None:  # 子行程
+    module, name = target.split(":")
+    fn = getattr(importlib.import_module(module), name)
     conn.send("ready")
     while True:
         try:
@@ -27,16 +29,17 @@ def _serve(conn: Any) -> None:  # 子行程
         except EOFError:
             return
         try:
-            result = evaluate(latex)
+            result = fn(latex)
         except Exception:
             result = None
         conn.send(result)
 
 
 class SympyWorker:
-    """``evaluate(latex, timeout)``：回傳 ``sympy_eval.evaluate`` 的結果；逾時或出錯回傳 None。"""
+    """``evaluate(latex, timeout)``：回傳 ``target`` 函式的結果；逾時或出錯回傳 None。"""
 
-    def __init__(self, startup_timeout: float = 60.0) -> None:
+    def __init__(self, target: str, startup_timeout: float = 60.0) -> None:
+        self.target = target
         self.startup_timeout = startup_timeout
         self._ctx = mp.get_context("spawn")
         self._proc: Any = None
@@ -45,11 +48,18 @@ class SympyWorker:
 
     def _start(self) -> bool:
         parent, child = self._ctx.Pipe()
-        proc = self._ctx.Process(target=_serve, args=(child,), daemon=True, name="sympy-worker")
+        proc = self._ctx.Process(
+            target=_serve, args=(child, self.target), daemon=True, name="sympy-worker"
+        )
         proc.start()
         child.close()
-        if not parent.poll(self.startup_timeout) or parent.recv() != "ready":
+        try:
+            ready = parent.poll(self.startup_timeout) and parent.recv() == "ready"
+        except (OSError, EOFError):  # 子行程啟動失敗（例如 import 錯誤）
+            ready = False
+        if not ready:
             proc.kill()
+            parent.close()
             return False
         self._proc, self._conn = proc, parent
         return True
