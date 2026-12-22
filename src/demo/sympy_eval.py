@@ -148,9 +148,13 @@ class _Parser:
             self.take()
             exponent = self.group()
             value = sp.E**exponent if value == self.symbols.get("e") else value**exponent
-        while self.peek() == "!":
+        if self.peek() == "!":
             self.take()
-            value = sp.factorial(value)
+            if self.peek() == "!":
+                self.take()
+                value = sp.factorial2(value)
+            else:
+                value = sp.factorial(value)
         return value
 
     def subscript_text(self) -> str:
@@ -287,7 +291,7 @@ def evaluate(latex: str) -> SympyResult | None:
             sols = sp.solve(sp.Eq(expr.lhs, expr.rhs), target)
             if not sols:
                 return SympyResult("solve", "\\varnothing", f"解 {target}：無解")
-            body = ",\\ ".join(f"{sp.latex(target)} = {sp.latex(s)}" for s in sols[:6])
+            body = ",\\ ".join(f"{sp.latex(target)} = {sp.latex(s)}" for s in sols)
             return SympyResult("solve", body, f"解 {target}")
         if isinstance(expr, sp.core.relational.Relational):
             simplified = sp.simplify(expr)

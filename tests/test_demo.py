@@ -123,6 +123,9 @@ def test_otsu_threshold_splits_two_levels():
         ("\\log_{2}8", "計算", "3"),
         ("x_{1}+x_{1}", "化簡", "2 x_{1}"),
         ("1+1=3", "驗算", "\\text{不成立}"),
+        ("3!!", "計算", "3"),
+        ("6!!", "計算", "48"),
+        ("(3!)!", "計算", "720"),
         ("|-3|+5!", "計算", "123"),
         ("\\Gamma+\\Gamma", "化簡", "2 \\Gamma"),
     ],
@@ -139,7 +142,14 @@ def test_evaluate_unsupported_returns_none(latex):
     assert evaluate(latex) is None  # 規格：無法解析或沒有結果就不顯示、不報錯
 
 
+def test_all_polynomial_roots_are_shown():
+    result = evaluate("x(x-1)(x-2)(x-3)(x-4)(x-5)(x-6)=0")
+    assert result is not None
+    assert set(result.latex.split(r",\ ")) == {f"x = {n}" for n in range(7)}
+
+
 def test_to_sympy_raises_on_bad_input():
+    assert evaluate("3!!!") is None
     with pytest.raises(ValueError):
         to_sympy("\\lim_{x\\rightarrow0}x")
 
@@ -196,6 +206,53 @@ def test_scan_models_sorts_and_labels(tmp_path):
     assert describe(tmp_path / "d_crohme_ep16_exp74.43.pt", tmp_path).startswith("D：TrOCR｜crohme")
     assert "sub/d_x_ep1_exp80.10.pt" in entries[1].label
     assert scan_models(tmp_path / "missing") == []
+
+
+def test_model_index_limits_selection_to_root_and_subfolder(tmp_path):
+    from src.demo.models import model_index
+
+    root = (tmp_path / "models").resolve()
+    (root / "run").mkdir(parents=True)
+    (tmp_path / "outside.pt").touch()
+    (root / "run/b_crohme-pt_ep68_exp79.19.pt").touch()
+    (root / "run/b_mathwriting-clean_ep3_exp23.00.pt").touch()
+    (root / "c_crohme-pt_ep35_exp81.90.pt").touch()
+    (root / "last.pt").touch()
+    (root / "other.txt").touch()
+    entries = model_index(root)
+    assert list(entries) == [
+        "run/b_crohme-pt_ep68_exp79.19.pt",
+        "run/b_mathwriting-clean_ep3_exp23.00.pt",
+        "c_crohme-pt_ep35_exp81.90.pt",
+        "last.pt",
+    ]
+    assert "｜crohme-pt｜ep68｜val 79.19%" in next(iter(entries.values())).label
+    assert list(model_index(root, "run")) == list(entries)[:2]
+    assert not model_index(root, "..")
+    assert not model_index(root, str(tmp_path))
+    assert entries.get(str(tmp_path / "outside.pt")) is None
+    assert entries.get("../outside.pt") is None
+
+
+def test_model_index_rechecks_links_after_rescan(tmp_path):
+    from src.demo.models import model_index
+
+    root = (tmp_path / "models").resolve()
+    root.mkdir()
+    outside = tmp_path / "other"
+    outside.mkdir()
+    (outside / "private.pt").touch()
+    selected = root / "public.pt"
+    selected.touch()
+    assert "public.pt" in model_index(root)
+    selected.unlink()
+    try:
+        selected.symlink_to(outside / "private.pt")
+        (root / "alias").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("此平台無法建立符號連結")
+    assert not model_index(root)
+    assert not model_index(root, "alias")
 
 
 def test_model_store_reloads_when_file_replaced(tmp_path, monkeypatch):
