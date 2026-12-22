@@ -286,3 +286,44 @@ def test_train_d_end_to_end_and_resume(tmp_path, processed, monkeypatch):
     assert not loaded.training
     preds = loaded.generate(torch.zeros(1, 3, IMAGE, IMAGE), None, beam_size=1, max_len=5)
     assert len(preds) == 1
+
+
+def test_resume_matches_uninterrupted_with_workers(tmp_path, processed):
+    cfg = write_config(tmp_path / "d.yaml", processed, num_workers=2, augment=True)
+    full, split = tmp_path / "full", tmp_path / "split"
+    torch.manual_seed(123)
+    train(cfg, full, device="cpu", model=tiny_model())
+    torch.manual_seed(123)
+    train(cfg, split, device="cpu", stop_after=1, model=tiny_model())
+    train(cfg, split, device="cpu", resume=True, model=tiny_model())
+    expected = checkpoint.load(full / "last.pt")["model"]
+    resumed = checkpoint.load(split / "last.pt")["model"]
+    torch.testing.assert_close(resumed, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("size,limit", [(986, None), (986, 986), (12, 3), (1, None)])
+def test_time_generate_restarts_after_warmup(tmp_path, monkeypatch, size, limit):
+    from src.train import score_d
+
+    seen = []
+
+    class Recorder:
+        def generate(self, img, mask, **kwargs):
+            seen.append(img.item())
+
+    def batches(model, root, split, batch_size, limit):
+        n = min(size, limit) if limit is not None else size
+        return [{"img": torch.tensor(i)} for i in range(n)]
+
+    monkeypatch.setattr(score_d, "_loader", batches)
+    result = score_d.time_generate(
+        Recorder(),
+        tmp_path,
+        "test",
+        beam_size=5,
+        max_len=200,
+        limit=limit,
+        device=torch.device("cpu"),
+    )
+    assert result["n"] == (limit or size)
+    assert seen == [i % size for i in range(10)] + list(range(limit or size))

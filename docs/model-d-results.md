@@ -113,8 +113,9 @@
 | resize int8 | 536 ms（446） | 247 ms（217） |
 | pad fp32 | 1,142 ms（930） | 424 ms（371） |
 
-- 量測：`python -m src.train.score_d --checkpoint <pt> --split test --device cpu --beam 5 --threads 4 --time`
-  （batch 1、4 threads、前 10 筆 warm-up 不計、只計 `generate()`，其餘 976 筆取平均；torch 2.11.0）。
+- 第 4.3、4.4 節沿用舊版計時結果。當時以測試集前 10 筆暖機，只計其餘 **976 筆** 的 `generate()` 時間（batch 1、4 threads、torch 2.11.0）。
+- 修正後先暖機 10 筆，再從第 1 筆重跑 **全部 986 筆**。完整計時結果待補，現有準確率仍以 986 筆計算。
+  重測指令為 `python -m src.train.score_d --checkpoint <pt> --split test --device cpu --beam 5 --threads 4 --time`。
 - **硬體不是規格的 i5-10210U**，是 AMD Ryzen 7 8845HS（筆電）。規格機器上的數字待補（第 7 節）。
   Ryzen 單核效能較高，規格機器上預期更慢，beam 5 不會達到 <500 ms。
 - D 比 C 慢約 3 倍以上的原因：encoder 輸入固定 384×384（576 個 patch，與式子大小無關），decoder 每一步都要 attend 全部 patch；參數量是 C 的 9.7 倍。

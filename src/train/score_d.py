@@ -19,6 +19,7 @@ import statistics
 import sys
 import time
 from functools import partial
+from itertools import cycle, islice
 from pathlib import Path
 from typing import Any
 
@@ -103,10 +104,17 @@ def time_generate(
     limit: int | None = None,
     device: torch.device,
 ) -> dict[str, float]:
-    """batch=1，只計 ``generate()`` 的時間（毫秒）。前 ``warmup`` 筆不計。"""
+    """batch=1，先暖機，再從第 1 筆開始只計 ``generate()`` 的時間（毫秒）。"""
+    if warmup < 0 or (limit is not None and limit < 1):
+        raise ValueError("warmup 不可為負，limit 必須為正數")
     times: list[float] = []
-    loader = _loader(model, root, split, 1, None if limit is None else limit + warmup)
-    for i, batch in enumerate(loader):
+    loader = _loader(model, root, split, 1, None)
+    if not len(loader):
+        raise ValueError(f"{root / split} 沒有樣本")
+    # 與 A–C 一樣，短 split 重複取樣暖機，limit 只限制正式量測。
+    for batch in islice(cycle(loader), warmup):
+        model.generate(batch["img"].to(device), None, beam_size=beam_size, max_len=max_len)
+    for batch in islice(loader, limit):
         img = batch["img"].to(device)
         if device.type == "cuda":
             torch.cuda.synchronize()
@@ -114,8 +122,7 @@ def time_generate(
         model.generate(img, None, beam_size=beam_size, max_len=max_len)
         if device.type == "cuda":
             torch.cuda.synchronize()
-        if i >= warmup:
-            times.append((time.perf_counter() - t0) * 1000)
+        times.append((time.perf_counter() - t0) * 1000)
     return {
         "n": len(times),
         "mean_ms": statistics.fmean(times),
