@@ -191,14 +191,21 @@ def test_app_compare_flow(tmp_path):
     assert demo is not None
 
 
-def test_sympy_timeout_does_not_block(monkeypatch):
-    pytest.importorskip("gradio")
+def test_sympy_worker_times_out_without_blocking():
+    """9^{9^{9}} 的大整數運算不釋放 GIL：要在子行程跑，逾時後結束子行程，之後還能繼續用。"""
     pytest.importorskip("sympy")
     import time
 
-    from src.demo import app
+    from src.demo.sympy_worker import SympyWorker
 
-    monkeypatch.setattr(app, "evaluate", lambda latex: time.sleep(5))
-    t0 = time.perf_counter()
-    assert app.evaluate_with_timeout("9^{9^{9}}", timeout=0.2) is None
-    assert time.perf_counter() - t0 < 2
+    worker = SympyWorker()
+    try:
+        r = worker.evaluate("x^{2}-1", timeout=30)  # 第一次：等子行程啟動
+        assert r is not None and r.text == "因式分解"
+        t0 = time.perf_counter()
+        assert worker.evaluate("9^{9^{9}}", timeout=0.5) is None
+        assert time.perf_counter() - t0 < 5
+        r = worker.evaluate("1+1", timeout=30)  # 子行程被結束後自動重新啟動
+        assert r is not None and r.latex == "2"
+    finally:
+        worker.close()

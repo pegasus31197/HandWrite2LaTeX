@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import json
 import sys
 import time
@@ -30,22 +29,20 @@ from src.data.preprocess import image_from_raster
 from src.demo.compare import MAX_COMPARE, coverage, default_selection, format_rows, run_compare
 from src.demo.models import REPO_ROOT, ModelStore, model_index, recognize
 from src.demo.palette import LABELS, build_palette
-from src.demo.sympy_eval import evaluate
+from src.demo.sympy_worker import SympyWorker
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODELS = REPO_ROOT / "demo_models"
 KATEX = [{"left": "$$", "right": "$$", "display": True}]
 SYMPY_TIMEOUT = 2.0  # 秒；與書寫板（src/demo/sympy_view.py）相同
-# SymPy 可能算很久（例如 9^{9^{9}}），放在背景執行緒、逾時就不顯示；執行緒會自己跑完
-_sympy_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="sympy")
+# SymPy 可能算很久（例如 9^{9^{9}}），而且大整數運算不釋放 GIL，用執行緒會卡住整個伺服器，
+# 所以放在子行程跑，逾時就結束子行程、不顯示計算結果（見 sympy_worker.py）
+_sympy_worker = SympyWorker()
 
 
 def evaluate_with_timeout(latex: str, timeout: float = SYMPY_TIMEOUT):
     """``sympy_eval.evaluate`` 加上逾時：逾時或出錯都回傳 None（規格：算不出來就不顯示）。"""
-    try:
-        return _sympy_pool.submit(evaluate, latex).result(timeout=timeout)
-    except Exception:
-        return None
+    return _sympy_worker.evaluate(latex, timeout)
 
 
 def editor_value(tokens: list[str], origin: str) -> str:

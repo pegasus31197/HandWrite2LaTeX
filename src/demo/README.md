@@ -170,5 +170,6 @@ python -m src.demo.app [--models 資料夾] [--device cpu|cuda] [--host 127.0.0.
 | `src/demo/editor.js`、`editor.css` | 拖曳符號編輯器（`gr.HTML` 自訂元件） |
 | `src/demo/palette.py` | 元件庫分類、符號顯示文字 |
 | `src/demo/sympy_eval.py` | LaTeX token → SymPy 的小型 parser 與計算 |
+| `src/demo/sympy_worker.py` | 在子行程跑 SymPy，超過 2 秒就結束子行程（大整數運算不釋放 GIL，用執行緒會卡住整個伺服器） |
 | `src/data/preprocess.py` | 手寫 / 照片 → 與訓練一致的影像格式 |
 | `tests/test_demo.py`、`tests/test_demo_compare.py` | 以上模組的測試 |
