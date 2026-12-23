@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 torch = pytest.importorskip("torch")
-pytest.importorskip("transformers")
 
 import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
@@ -14,7 +13,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 from src.data.dataset import collate, image_to_tensor  # noqa: E402
 from src.data.normalize import tokenize  # noqa: E402
 from src.data.vocab import Vocab  # noqa: E402
-from src.demo.heatmap import NO_ATTENTION, heatmap_value  # noqa: E402
+from src.demo.heatmap import NO_ATTENTION, NO_SYMBOLS, heatmap_value  # noqa: E402
 from src.eval.attention_maps import (  # noqa: E402
     AttentionMaps,
     attention_maps,
@@ -22,7 +21,6 @@ from src.eval.attention_maps import (  # noqa: E402
     token_spans,
 )
 from src.train.registry import build_model  # noqa: E402
-from tests.test_model_d import tiny_model  # noqa: E402
 
 VOCAB = Vocab.from_file(Path(__file__).resolve().parents[1] / "vocab.txt")
 SMALL = {
@@ -43,6 +41,13 @@ def img() -> Image.Image:
 def small(name: str):
     torch.manual_seed(0)
     return build_model({"name": name, **SMALL[name]}, VOCAB).eval()
+
+
+def tiny_d(image_mode: str = "pad"):
+    pytest.importorskip("transformers")  # 只有模型 D 需要
+    from tests.test_model_d import tiny_model
+
+    return tiny_model(image_mode=image_mode).eval()
 
 
 def batch_of(img):
@@ -90,7 +95,7 @@ def test_model_a_has_no_attention(img):
 
 @pytest.mark.parametrize("mode, extent", [("resize", (0, 0, 150, 50)), ("pad", (0, -50, 150, 100))])
 def test_model_d_maps(mode, extent, img):
-    maps = attention_maps(tiny_model(image_mode=mode).eval(), img, TOKENS)
+    maps = attention_maps(tiny_d(mode), img, TOKENS)
     assert maps.weights.shape == (len(TOKENS), 4, 4)  # 32 px 影像、8 px patch，已去掉 [CLS]
     assert maps.extent == extent
     torch.testing.assert_close(maps.weights.sum((1, 2)), torch.ones(len(TOKENS)))
@@ -98,7 +103,7 @@ def test_model_d_maps(mode, extent, img):
 
 def test_model_d_averages_the_pieces_of_a_token(img):
     """``\\frac`` 在字元級 tokenizer 是 5 個 piece；前面的 token 不受後面的內容影響。"""
-    model = tiny_model().eval()
+    model = tiny_d()
     long = attention_maps(model, img, TOKENS)
     short = attention_maps(model, img, tokenize(r"\frac { x } { 2 }"))
     torch.testing.assert_close(long.weights[:7], short.weights)
@@ -106,6 +111,7 @@ def test_model_d_averages_the_pieces_of_a_token(img):
 
 def test_model_d_offsets_with_sentencepiece_style_tokenizer(img):
     """真正的 TrOCR tokenizer 會加 ``▁``，一個 piece 可能橫跨多個 LaTeX token。"""
+    model = tiny_d()
     from tokenizers import Tokenizer, models, pre_tokenizers
     from transformers import PreTrainedTokenizerFast
 
@@ -113,7 +119,6 @@ def test_model_d_offsets_with_sentencepiece_style_tokenizer(img):
     vocab = [("<s>", 0.0), ("<pad>", 0.0), ("</s>", 0.0), ("<unk>", 0.0)]
     tok = Tokenizer(models.Unigram(vocab + [(p, -1.0) for p in pieces], unk_id=3))
     tok.pre_tokenizer = pre_tokenizers.Metaspace()
-    model = tiny_model().eval()
     model.tokenizer = PreTrainedTokenizerFast(tokenizer_object=tok, unk_token="<unk>")
     tokens = tokenize(r"\alpha x ^ { 2 } + x")
     enc = model.tokenizer(r"\alpha x^{2}+x", return_offsets_mapping=True)
@@ -126,9 +131,12 @@ def test_model_d_offsets_with_sentencepiece_style_tokenizer(img):
     assert not torch.allclose(w[3], w[4])
 
 
-def test_empty_prediction(img):
-    for model in (small("b"), small("c"), tiny_model().eval()):
-        assert len(attention_maps(model, img, []).weights) == 0
+@pytest.mark.parametrize("make", [lambda: small("b"), lambda: small("c"), tiny_d])
+def test_empty_prediction(make, img):
+    model = make()
+    assert len(attention_maps(model, img, []).weights) == 0
+    for tokens in ([], ["{", "}"]):
+        assert json.loads(heatmap_value(model, img, tokens)) == {"note": NO_SYMBOLS, "items": []}
 
 
 def test_token_spans():
@@ -158,9 +166,12 @@ def test_overlay_puts_the_heat_where_the_cell_is():
     assert x >= 124 and abs(y - 25) <= 1
 
 
-def test_heatmap_value_skips_braces_and_reports_errors(img, monkeypatch):
+def test_heatmap_value_skips_braces(img):
     v = json.loads(heatmap_value(small("c"), img, TOKENS))
     assert [i["title"] for i in v["items"]] == ["\\frac", "x", "2", "+", "y"]
     assert all(i["src"].startswith("data:image/jpeg;base64,") for i in v["items"])
-    v = json.loads(heatmap_value(tiny_model().eval(), img, ["x", "^", "2"]))  # 沒 normalize
+
+
+def test_heatmap_value_reports_errors(img):
+    v = json.loads(heatmap_value(tiny_d(), img, ["x", "^", "2"]))  # 沒 normalize
     assert v["items"] == [] and "熱力圖產生失敗" in v["note"]

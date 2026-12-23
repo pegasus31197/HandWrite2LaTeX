@@ -17,9 +17,10 @@ from PIL import Image
 from src.demo.palette import LABELS
 from src.eval.attention_maps import attention_maps, overlay
 
-__all__ = ["NO_ATTENTION", "heatmap_value"]
+__all__ = ["NO_ATTENTION", "NO_SYMBOLS", "heatmap_note", "heatmap_value"]
 
 NO_ATTENTION = "這個模型沒有 attention（模型 A 把整張圖壓成一個向量），所以沒有熱力圖。"
+NO_SYMBOLS = "辨識結果沒有可以顯示的符號。"
 HINT = "滑到或點選符號，看模型寫出它時注意影像的哪裡（橘色 = 注意力高；也可用 ← → 切換）。"
 
 
@@ -29,17 +30,28 @@ def _data_url(img: Image.Image) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def heatmap_note(note: str) -> str:
+    """只有說明文字、沒有圖的內容。"""
+    return json.dumps({"note": note, "items": []}, ensure_ascii=False)
+
+
 def heatmap_value(model: Any, img: Image.Image, tokens: Sequence[str]) -> str:
     """辨識結果 → 前端的 JSON 字串；熱力圖出錯時只寫出原因，不影響辨識結果。"""
-    items: list[dict[str, str]] = []
     try:
         maps = attention_maps(model, img, tokens)
-        note = NO_ATTENTION if maps is None else HINT
-        if maps is not None:
-            for i, token in enumerate(tokens):
-                if token not in ("{", "}"):
-                    src = _data_url(overlay(img, maps, i))
-                    items.append({"label": LABELS.get(token, token), "title": token, "src": src})
+        if maps is None:
+            return heatmap_note(NO_ATTENTION)
+        items = [
+            {
+                "label": LABELS.get(token, token),
+                "title": token,
+                "src": _data_url(overlay(img, maps, i)),
+            }
+            for i, token in enumerate(tokens)
+            if token not in ("{", "}")
+        ]
     except Exception as exc:  # 熱力圖是附加資訊
-        items, note = [], f"⚠️ 熱力圖產生失敗：{type(exc).__name__}: {exc}"
-    return json.dumps({"note": note, "items": items}, ensure_ascii=False)
+        return heatmap_note(f"⚠️ 熱力圖產生失敗：{type(exc).__name__}: {exc}")
+    if not items:
+        return heatmap_note(NO_SYMBOLS)
+    return json.dumps({"note": HINT, "items": items}, ensure_ascii=False)

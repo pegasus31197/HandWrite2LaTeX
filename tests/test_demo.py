@@ -347,3 +347,31 @@ def test_app_defaults_to_report_beam_size(tmp_path):
 
     sliders = [b for b in build_app(tmp_path).blocks.values() if isinstance(b, gr.Slider)]
     assert [s.value for s in sliders] == [5]  # 報告主表用 beam 5
+
+
+def test_heatmap_is_reset_and_never_mixes_model_versions(tmp_path, monkeypatch):
+    pytest.importorskip("gradio")
+    from src.demo import app
+
+    path = tmp_path / "c_crohme_ep1_exp1.00.pt"
+    path.write_bytes(b"v1")
+    monkeypatch.setattr(app.ModelStore, "get", lambda self, p, *, int8=False: p.read_bytes())
+    monkeypatch.setattr(app, "recognize", lambda model, img, beam_size: "x + 1")
+    monkeypatch.setattr(app, "heatmap_value", lambda model, img, tokens: [model, tokens])
+    demo = app.build_app(tmp_path)
+    fns = list(demo.fns.values())
+    heat = next(f for f in fns if f.name == "show_heatmap")
+    run = next(f for f in fns if len(f.outputs) > 6)
+
+    result = run.fn(white_paper(), ".", path.name, 5, False)
+    values = dict(zip([o._id for o in run.outputs], result, strict=True))
+    note = json.loads(values[heat.outputs[0]._id])  # 新結果出現時，舊熱力圖要先清掉
+    assert note["items"] == [] and "計算" in note["note"]
+
+    last = values[heat.inputs[0]._id]
+    assert heat.fn(last) == [b"v1", ["x", "+", "1"]]
+    path.write_bytes(b"v2")  # 檔案被換掉：不能用新權重解釋舊答案
+    os.utime(path, (time.time() + 5, time.time() + 5))
+    assert "重新辨識" in json.loads(heat.fn(last))["note"]
+    path.unlink()
+    assert "重新辨識" in json.loads(heat.fn(last))["note"]

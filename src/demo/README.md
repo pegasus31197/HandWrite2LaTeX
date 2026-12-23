@@ -95,7 +95,7 @@ A–C 的 checkpoint 若有 EMA 權重會優先使用。
 |---|---|
 | A：GRU | 沒有。整張圖壓成一個向量，沒有「看哪裡」的資訊 |
 | B：GRU + attention | 每個符號一張，就是模型實際使用的 attention |
-| C：Transformer | 最後一層 decoder、8 個 head 的平均 |
+| C：Transformer | 最後一層 decoder、所有 head 的平均 |
 | D：TrOCR | 最後一層 decoder、所有 head 的平均；一個符號由多個 token 組成時再取平均 |
 
 - 熱力圖沿著畫面上的答案重新計算，所以 beam 5 的結果也對得上。

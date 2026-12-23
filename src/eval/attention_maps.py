@@ -42,7 +42,10 @@ class AttentionMaps:
 def attention_maps(
     model: torch.nn.Module, img: Image.Image, tokens: Sequence[str]
 ) -> AttentionMaps | None:
-    """``img`` 是前處理後的影像（黑底白字）；模型沒有 attention 時回傳 None。"""
+    """``img`` 是前處理後的影像（黑底白字）；模型沒有 attention 時回傳 None。
+
+    和 ``generate`` 一樣，呼叫前請先 ``model.eval()``。
+    """
     from src.models.model_b import AttentionGRURecognizer
     from src.models.model_c import TransformerRecognizer
     from src.models.model_d import TrOCRRecognizer

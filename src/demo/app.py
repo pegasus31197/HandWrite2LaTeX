@@ -25,7 +25,7 @@ from PIL import Image
 
 from src.data.normalize import normalize, tokenize
 from src.data.preprocess import image_from_raster
-from src.demo.heatmap import heatmap_value
+from src.demo.heatmap import heatmap_note, heatmap_value
 from src.demo.models import REPO_ROOT, ModelStore, model_index, recognize
 from src.demo.palette import LABELS, build_palette
 from src.demo.sympy_eval import evaluate
@@ -94,6 +94,7 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         entry = model_index(root, folder).get(model_key) if model_key else None
         if entry is None:
             raise gr.Error("請重新掃描並選擇清單內的模型。")
+        version = entry.path.stat().st_mtime_ns
         t0 = time.perf_counter()
         model = store.get(entry.path, int8=int8)
         t1 = time.perf_counter()
@@ -105,13 +106,20 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         info = f"{load}辨識 {1000 * (t2 - t1):.0f} ms（{store.device}，beam {int(beam)}" + (
             "，int8）" if int8 else "）"
         )
-        last = (entry.path, int8, img, tokens)  # 給 show_heatmap 用
-        return editor_value(tokens, "model"), img, latex, rendered, calc, info, last
+        last = (entry.path, version, int8, img, tokens)  # 給 show_heatmap 用
+        waiting = heatmap_note("計算熱力圖中…")  # 先清掉上一筆的熱力圖
+        return editor_value(tokens, "model"), img, latex, rendered, calc, info, last, waiting
 
-    def show_heatmap(last: tuple[Path, bool, Image.Image, list[str]]) -> str:
+    def show_heatmap(last: tuple[Path, int, bool, Image.Image, list[str]]) -> str:
         """辨識結果先顯示，再算熱力圖；要多跑一次 encoder 與 decoder，不計入辨識時間。"""
-        path, int8, img, tokens = last
-        return heatmap_value(store.get(path, int8=int8), img, tokens)
+        path, version, int8, img, tokens = last
+        try:
+            if path.stat().st_mtime_ns != version:
+                raise FileNotFoundError(path)
+            model = store.get(path, int8=int8)
+        except OSError:  # 不能用新權重解釋舊答案
+            return heatmap_note("模型檔已被更換或移除，請重新辨識。")
+        return heatmap_value(model, img, tokens)
 
     def on_edit(value: str) -> tuple[str, str, str]:
         try:
@@ -175,7 +183,7 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                 calc = gr.Markdown(latex_delimiters=KATEX)
                 gr.Markdown("**熱力圖**：模型寫出每個符號時在看哪裡（模型 B、C、D）")
                 heat = gr.HTML(
-                    json.dumps({"note": "辨識後顯示。"}, ensure_ascii=False),
+                    heatmap_note("辨識後顯示。"),
                     html_template='<div class="hme-heat"></div>',
                     css_template=heat_css,
                     js_on_load=heat_js,
@@ -191,7 +199,7 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                 )
 
         last = gr.State()
-        outputs = [editor, pre, latex, rendered, calc, info, last]
+        outputs = [editor, pre, latex, rendered, calc, info, last, heat]
         by_sketch = go_sketch.click(
             lambda im, f, m, b, q: run(im, f, m, b, q, photo=False),
             [sketch, folder, model, beam, int8],
