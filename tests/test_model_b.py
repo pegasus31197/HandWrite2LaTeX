@@ -8,7 +8,8 @@ torch = pytest.importorskip("torch")
 
 from src.data.vocab import EOS_ID, PAD_ID, SOS_ID, UNK_ID, Vocab  # noqa: E402
 from src.models.base import Recognizer  # noqa: E402
-from src.models.beam_search import beam_search  # noqa: E402
+from src.models.beam_search import beam_search, beam_search_ids  # noqa: E402
+from src.models.model_b import _BeamSession  # noqa: E402
 from src.train.registry import build_model  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -140,3 +141,51 @@ def test_attention_viz_uses_ema_and_val_root(vocab, tmp_path):
     )
     render(ckpt, out, split="train")
     render(ckpt, out, split="val", data_root=processed)
+
+
+@torch.no_grad()
+def test_model_b_cached_beam_steps_match_full_decode(vocab):
+    torch.manual_seed(0)
+    model = build_model(SMALL, vocab).eval()
+    x, mask = samples()
+    session = _BeamSession(model)
+    for i in range(2):  # 同一個 session 換下一張圖
+        mem, pad = model.encode(x[i : i + 1], mask[i : i + 1])
+        seqs = torch.full((3, 1), SOS_ID)
+        for _ in range(6):
+            n = len(seqs)
+            args = (mem.expand(n, *mem.shape[1:]), pad.expand(n, *pad.shape[1:]))
+            full = model._allowed(model.decode(seqs, *args)[:, -1]).log_softmax(1)
+            torch.testing.assert_close(session.next_token_logprobs(seqs, *args), full)
+            # 像 beam search 一樣重排、複製父節點，再接 1 個 token
+            seqs = torch.cat([seqs[torch.tensor([2, 0, 0])], torch.randint(4, 20, (3, 1))], 1)
+
+
+def test_model_b_generate_is_incremental_and_leaves_no_state(vocab, monkeypatch):
+    torch.manual_seed(1)
+    model = build_model(SMALL, vocab).eval()
+    x, mask = samples()
+    expected = beam_search(model, x, mask, beam_size=3, max_len=8)  # 不快取的完整 decode
+    before, step, calls = set(vars(model)), model._step, []
+    monkeypatch.setattr(model, "_step", lambda *a: calls.append(1) or step(*a))
+    assert model.generate(x, mask, beam_size=3, max_len=8) == expected
+    assert len(calls) <= 2 * 8  # 2 張圖、每張最多 8 步，每步只算 1 次
+    monkeypatch.undo()
+    assert set(vars(model)) == before
+
+
+def test_model_b_beam_search_ids_with_reused_buffer(vocab):
+    # 同一塊記憶體換成下一張圖（位址、形狀、dtype 都不變），不能沿用上一張圖的狀態
+    torch.manual_seed(1)
+    model = build_model(SMALL, vocab).eval()
+    with torch.no_grad():
+        mem, pad = model.encode(*samples())
+        for target in (model, _BeamSession(model)):
+            m, p = mem[:1].clone(), pad[:1].clone()
+            beam_search_ids(target, m, p, beam_size=5, max_len=8)
+            m.copy_(mem[1:2])
+            p.copy_(pad[1:2])
+            actual, score = beam_search_ids(target, m, p, beam_size=5, max_len=8)
+            expected, ref = beam_search_ids(model, m.clone(), p.clone(), beam_size=5, max_len=8)
+            assert actual == expected
+            assert score == pytest.approx(ref, abs=1e-5)

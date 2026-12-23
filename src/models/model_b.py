@@ -111,4 +111,30 @@ class AttentionGRURecognizer(Recognizer):
     def generate(self, img, img_mask, beam_size=5, max_len=200):
         if beam_size == 1:
             return self.generate_with_attention(img, img_mask, max_len)[0]
-        return beam_search(self, img, img_mask, beam_size, max_len)
+        return beam_search(_BeamSession(self), img, img_mask, beam_size, max_len)
+
+
+class _BeamSession:
+    """單次 ``generate`` 用的 ``StepModel``：記住上一步的狀態，每步只算 1 個 token。
+
+    狀態放在這裡而不是模型上，所以用完就釋放，不同次推論之間也不會共用。每張圖的搜尋都從
+    長度 1 的 prefix（``<sos>``）開始，這時一律重新建立狀態，不靠張量位址判斷是不是同一張圖。
+    """
+
+    def __init__(self, model):
+        self.model, self.vocab, self.encode = model, model.vocab, model.encode
+
+    def next_token_logprobs(self, prefix, memory, memory_mask):
+        n = len(prefix)
+        if prefix.shape[1] == 1:
+            m, mask, key, state = self.model._start(memory[:1], memory_mask[:1])
+            self.start = m, mask, key
+            state = tuple(s.expand(n, *s.shape[1:]) for s in state)
+        else:  # beam 會重排、複製，用 prefix 找回各自的父節點
+            parents = [self.rows[tuple(p)] for p in prefix[:, :-1].tolist()]
+            index = torch.tensor(parents, device=memory.device)
+            state = tuple(s[index] for s in self.state)
+        m, mask, key = (t.expand(n, *t.shape[1:]) for t in self.start)
+        logits, self.state, _ = self.model._step(prefix[:, -1], m, mask, key, state)
+        self.rows = {tuple(p): i for i, p in enumerate(prefix.tolist())}
+        return self.model._allowed(logits).log_softmax(1)
