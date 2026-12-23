@@ -138,4 +138,7 @@ class AttentionGRURecognizer(Recognizer):
     def generate(self, img, img_mask, beam_size=5, max_len=200):
         if beam_size == 1:
             return self.generate_with_attention(img, img_mask, max_len)[0]
-        return beam_search(self, img, img_mask, beam_size, max_len)
+        try:
+            return beam_search(self, img, img_mask, beam_size, max_len)
+        finally:
+            self._beam_cache = None  # 快取握著整個 batch 的 encoder 輸出，用完就放掉

@@ -157,3 +157,19 @@ def test_model_b_cached_beam_steps_match_full_decode(vocab):
             torch.testing.assert_close(model.next_token_logprobs(seqs, *args), full)
             # 像 beam search 一樣重排、複製父節點，再接 1 個 token
             seqs = torch.cat([seqs[torch.tensor([2, 0, 0])], torch.randint(4, 20, (3, 1))], 1)
+
+
+def test_model_b_generate_releases_beam_cache(vocab, monkeypatch):
+    model = build_model(SMALL, vocab).eval()
+    x, mask = samples()
+    step, cached = model.next_token_logprobs, []
+
+    def spy(*args):
+        out = step(*args)
+        cached.append(model._beam_cache is not None)
+        return out
+
+    monkeypatch.setattr(model, "next_token_logprobs", spy)
+    model.generate(x, mask, beam_size=3, max_len=5)
+    assert cached and all(cached)  # 搜尋途中有用到快取
+    assert model._beam_cache is None
