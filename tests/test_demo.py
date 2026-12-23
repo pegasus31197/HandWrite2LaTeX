@@ -339,3 +339,11 @@ def test_app_helpers_and_build(tmp_path):
     assert v["tokens"] == ["1", "+", "1"] and v["origin"] == "model"
     demo = app.build_app(tmp_path)  # 空的模型資料夾也要能建起來
     assert demo is not None
+
+
+def test_app_defaults_to_report_beam_size(tmp_path):
+    gr = pytest.importorskip("gradio")
+    from src.demo.app import build_app
+
+    sliders = [b for b in build_app(tmp_path).blocks.values() if isinstance(b, gr.Slider)]
+    assert [s.value for s in sliders] == [5]  # 報告主表用 beam 5

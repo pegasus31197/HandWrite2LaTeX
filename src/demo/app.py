@@ -131,7 +131,7 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                     status = gr.Markdown()
                     with gr.Row():
                         beam = gr.Slider(
-                            1, 5, value=1, step=1, label="beam size（1 = greedy，最快）"
+                            1, 5, value=5, step=1, label="beam size（5 = 報告設定；1 最快）"
                         )
                         int8 = gr.Checkbox(False, label="int8 加速（CPU，只限模型 D）")
                 with gr.Tabs():
