@@ -13,7 +13,7 @@ from src.demo.sympy_worker import SympyWorker
 
 __all__ = ["evaluate"]
 
-_worker = SympyWorker("src.demo.sympy_view:_evaluate")
+_worker = SympyWorker("src.demo.sympy_view:_evaluate", warm_up="1+1")
 
 
 def _same(a: str, b: str) -> bool:

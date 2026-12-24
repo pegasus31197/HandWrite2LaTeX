@@ -73,5 +73,5 @@ def test_huge_power_times_out_without_freezing_server():
     assert elapsed < 5
     gaps = [b - a for a, b in zip(ticks, ticks[1:], strict=False)]
     assert gaps and max(gaps) < 1.0  # 計算期間主行程沒有被卡住
-    # 子行程被結束後，下次呼叫自動重新啟動
-    assert evaluate("\\sqrt{16}", timeout=30) == {"kind": "value", "latex": "= 4"}
+    # 子行程被結束後，下次呼叫自動重新啟動；載入 SymPy 不占用這筆的時限
+    assert evaluate("\\sqrt{16}", timeout=0.5) == {"kind": "value", "latex": "= 4"}
