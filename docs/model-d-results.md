@@ -121,7 +121,7 @@
 
 - 第 4.3 節與上表沿用舊版計時結果。當時以測試集前 10 筆暖機，只計其餘 **976 筆** 的 `generate()` 時間（batch 1、4 threads、torch 2.11.0）。
 - greedy、int8 與 pad 沒有在 i5-10210U 上量。
-- 同一台 i5-10210U 上 C 平均 352.2 ms，D 約為 4.6 倍。原因：encoder 輸入固定 384×384（576 個 patch，與式子大小無關），decoder 每一步都要 attend 全部 patch；參數量是 C 的 9.7 倍。
+- 同一台 i5-10210U 上 C 平均 341.3 ms，D 約為 4.7 倍。原因：encoder 輸入固定 384×384（576 個 patch，與式子大小無關），decoder 每一步都要 attend 全部 patch；參數量是 C 的 9.7 倍。
 
 ## 5. 分析
 
