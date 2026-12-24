@@ -31,7 +31,14 @@ from src.data.normalize import normalize, tokenize
 from src.data.preprocess import image_from_raster
 from src.demo.compare import MAX_COMPARE, coverage, default_selection, format_rows, run_compare
 from src.demo.heatmap import NO_ATTENTION, heatmap_error, heatmap_note, heatmap_value
-from src.demo.models import REPO_ROOT, ModelStore, model_index, recognize
+from src.demo.models import (
+    REPO_ROOT,
+    Candidate,
+    ModelStore,
+    model_index,
+    recognize,
+    recognize_beams,
+)
 from src.demo.palette import LABELS, build_palette
 from src.demo.sympy_worker import SympyWorker
 from src.eval.attention_maps import has_attention
@@ -39,6 +46,7 @@ from src.eval.attention_maps import has_attention
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODELS = REPO_ROOT / "demo_models"
 KATEX = [{"left": "$$", "right": "$$", "display": True}]
+KATEX_INLINE = [{"left": "$", "right": "$", "display": False}]
 SYMPY_TIMEOUT = 2.0  # 秒；與書寫板（src/demo/sympy_view.py）相同
 # SymPy 可能算很久（例如 9^{9^{9}}），而且大整數運算不釋放 GIL，用執行緒會卡住整個伺服器，
 # 所以放在子行程跑，逾時就結束子行程、不顯示計算結果（見 sympy_worker.py）
@@ -79,6 +87,35 @@ def show_results(tokens: list[str]) -> tuple[str, str, str]:
     r = evaluate_with_timeout(latex)
     calc = f"**{r.text}**\n\n$${r.latex}$$" if r else ""
     return latex, rendered, calc
+
+
+def _complete(latex: str) -> bool:
+    """括號成對、指令不缺參數；不完整的交給 KaTeX 只會露出原始碼。"""
+    try:
+        normalize(latex, strict=True)
+    except ValueError:
+        return False
+    return True
+
+
+def format_beams(beams: list[Candidate]) -> str:
+    """beam search 的候選 → Markdown，一個一行：名次、渲染、LaTeX、信心。"""
+    if beams[0].prob is None:
+        return "beam size 為 1 時只有一個結果，調到 5 才會列出 5 個候選。"
+    lines = []
+    seen: dict[str, int] = {}  # 正規化後的寫法 → 第一次出現的名次
+    for rank, beam in enumerate(beams, 1):
+        latex = normalize(beam.latex)
+        if not latex:
+            shown = "（沒有輸出任何 token）"
+        elif _complete(latex):
+            shown = f"$\\displaystyle {latex}$　`{latex}`"
+        else:
+            shown = f"`{latex}`（LaTeX 不完整，無法渲染）"
+        first = seen.setdefault(latex, rank)
+        note = f"（與第 {first} 名相同）" if first != rank else ""
+        lines.append(f"**{rank}.**　{shown}　{100 * beam.prob:.1f}%{note}")
+    return "\n\n".join(lines)
 
 
 def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
@@ -135,18 +172,28 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         t0 = time.perf_counter()
         model = store.get(entry.path, int8=int8)
         t1 = time.perf_counter()
-        pred, ids = recognize(model, img, beam_size=int(beam), return_ids=True)
+        beams = recognize_beams(model, img, beam_size=int(beam))
         t2 = time.perf_counter()
-        tokens = tokenize(pred)
+        tokens = tokenize(beams[0].latex)
         latex, rendered, calc = show_results(tokens)
         load = f"載入 {1000 * (t1 - t0):.0f} ms，" if t1 - t0 > 0.05 else ""
         info = f"{load}辨識 {1000 * (t2 - t1):.0f} ms（{store.device}，beam {int(beam)}" + (
             "，int8）" if int8 else "）"
         )
-        last = Recognition(entry.path, version, int8, img, tokens, ids, next(sequence))
+        last = Recognition(entry.path, version, int8, img, tokens, beams[0].ids, next(sequence))
         # 先清掉上一筆的熱力圖
         waiting = heatmap_note("計算熱力圖中…" if has_attention(model) else NO_ATTENTION, last.seq)
-        return editor_value(tokens, "model"), img, latex, rendered, calc, info, last, waiting
+        return (
+            editor_value(tokens, "model"),
+            img,
+            latex,
+            rendered,
+            calc,
+            info,
+            format_beams(beams),
+            last,
+            waiting,
+        )
 
     def show_heatmap(last: Recognition) -> str:
         """辨識結果先顯示，再算熱力圖；要多跑一次 encoder 與 decoder，不計入辨識時間。"""
@@ -246,6 +293,8 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                     buttons=["copy"],
                 )
                 calc = gr.Markdown(latex_delimiters=KATEX)
+                gr.Markdown("**beam search 的候選**（依分數排序；% 是平均每個符號的機率）")
+                beams_md = gr.Markdown("辨識後顯示。", latex_delimiters=KATEX_INLINE)
                 gr.Markdown("**熱力圖**：模型寫出每個符號時在看哪裡（模型 B、C、D）")
                 heat = gr.HTML(
                     heatmap_note("辨識後顯示。"),
@@ -253,15 +302,15 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                     css_template=heat_css,
                     js_on_load=heat_js,
                 )
-                gr.Markdown("**符號方塊**：拖曳元件庫的符號到方塊上即可替換")
-                editor = gr.HTML(
-                    editor_value([], "model"),
-                    html_template='<div class="hme-editor"></div>',
-                    css_template=editor_css,
-                    js_on_load=editor_js,
-                    palette=json.dumps(palette, ensure_ascii=False),
-                    labels=json.dumps(LABELS, ensure_ascii=False),
-                )
+                with gr.Accordion("符號方塊：拖曳元件庫的符號到方塊上即可替換", open=True):
+                    editor = gr.HTML(
+                        editor_value([], "model"),
+                        html_template='<div class="hme-editor"></div>',
+                        css_template=editor_css,
+                        js_on_load=editor_js,
+                        palette=json.dumps(palette, ensure_ascii=False),
+                        labels=json.dumps(LABELS, ensure_ascii=False),
+                    )
         with gr.Accordion("並排比較結果", open=True):
             compare_out = gr.Markdown(
                 "勾選上方「並排比較的模型」，再按「並排比較手寫」或「並排比較照片」。",
@@ -269,7 +318,7 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
             )
 
         last = gr.State()
-        outputs = [editor, pre, latex, rendered, calc, info, last, heat]
+        outputs = [editor, pre, latex, rendered, calc, info, beams_md, last, heat]
         by_sketch = go_sketch.click(
             lambda im, f, m, b, q: run(im, f, m, b, q, photo=False),
             [sketch, folder, model, beam, int8],

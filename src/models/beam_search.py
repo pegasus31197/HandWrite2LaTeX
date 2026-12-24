@@ -41,7 +41,7 @@ from torch import Tensor
 
 from src.data.vocab import EOS_ID, SOS_ID, Vocab
 
-__all__ = ["StepModel", "beam_search", "beam_search_ids"]
+__all__ = ["StepModel", "beam_search", "beam_search_ids", "beam_search_nbest"]
 
 
 class StepModel(Protocol):
@@ -56,7 +56,6 @@ class StepModel(Protocol):
     ) -> Tensor: ...
 
 
-@torch.no_grad()
 def beam_search_ids(
     model: StepModel,
     memory: Tensor,
@@ -64,9 +63,22 @@ def beam_search_ids(
     beam_size: int = 5,
     max_len: int = 200,
 ) -> tuple[list[int], float]:
+    """單張圖的 beam search，只回傳最好的一條（見 ``beam_search_nbest``）。"""
+    return beam_search_nbest(model, memory, memory_mask, beam_size, max_len)[0]
+
+
+@torch.no_grad()
+def beam_search_nbest(
+    model: StepModel,
+    memory: Tensor,
+    memory_mask: Tensor,
+    beam_size: int = 5,
+    max_len: int = 200,
+) -> list[tuple[list[int], float]]:
     """單張圖的 beam search。``memory (1, S, D)``、``memory_mask (1, S)``。
 
-    回傳 ``(token ids, 分數)``：ids 不含 ``<sos>``，有完成時以 ``<eos>`` 結尾；
+    回傳 ``[(token ids, 分數), …]``，分數由高到低，至少 1 條、最多 ``beam_size`` 條（到
+    ``max_len`` 還沒湊滿時較少）。ids 不含 ``<sos>``，有完成時以 ``<eos>`` 結尾；
     分數是 log-prob 總和 ÷ ids 的長度。
     """
     if beam_size < 1:
@@ -74,7 +86,7 @@ def beam_search_ids(
     if max_len < 1:
         raise ValueError(f"max_len 須 ≥ 1，收到 {max_len}")
     if memory.shape[0] != 1 or memory_mask.shape[0] != 1:
-        raise ValueError("beam_search_ids 一次只處理一張圖（memory 的第 0 維須為 1）")
+        raise ValueError("beam search 一次只處理一張圖（memory 的第 0 維須為 1）")
     device = memory.device
     seqs = torch.full((1, 1), SOS_ID, dtype=torch.long, device=device)  # (n, t)
     scores = torch.zeros(1, device=device)  # (n,) log-prob 總和
@@ -118,13 +130,12 @@ def beam_search_ids(
     else:  # 到 max_len 仍有未完成的候選
         if not finished:
             length = seqs.shape[1] - 1
-            best = int(scores.argmax())
-            return seqs[best, 1:].tolist(), float(scores[best]) / length
+            order = scores.argsort(descending=True, stable=True).tolist()
+            return [(seqs[i, 1:].tolist(), float(scores[i]) / length) for i in order]
 
     if not finished:  # 所有 token 都是 -inf（只會發生在假模型）
-        return [], float("-inf")
-    best_score, best_ids = finished[0]
-    return best_ids, best_score
+        return [([], float("-inf"))]
+    return [(ids, score) for score, ids in finished]
 
 
 @torch.no_grad()

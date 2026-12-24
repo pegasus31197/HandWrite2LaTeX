@@ -343,7 +343,7 @@ def test_model_store_reloads_when_file_replaced(tmp_path, monkeypatch):
 def test_recognize_with_tiny_models():
     pytest.importorskip("transformers")
     torch = pytest.importorskip("torch")
-    from src.demo.models import recognize
+    from src.demo.models import recognize, recognize_beams
     from tests.test_model_d import IMAGE, tiny_model
 
     img = image_from_raster(white_paper())
@@ -351,7 +351,7 @@ def test_recognize_with_tiny_models():
     pred = recognize(d, img, beam_size=1, max_len=8)
     assert pred == " ".join(tokenize(normalize(pred)))
     for beam in (1, 5):  # 熱力圖要用獲選序列的原始 id（不含起始與結尾）
-        pred, ids = recognize(d, img, beam_size=beam, max_len=8, return_ids=True)
+        pred, _, ids = recognize_beams(d, img, beam_size=beam, max_len=8)[0]
         raw = d.tokenizer.decode(ids)
         assert pred == " ".join(tokenize(normalize(raw))) and 2 not in ids
 
@@ -367,11 +367,54 @@ def test_recognize_with_tiny_models():
 
     m = FakeAC()
     assert recognize(m, img) == "x ^ { 2 }"
-    assert recognize(m, img, return_ids=True) == ("x ^ { 2 }", None)
+    assert recognize_beams(m, img, beam_size=1) == [("x ^ { 2 }", None, None)]
     (b, c, h, w), (mb, mh, mw), peak = m.seen
     assert (b, c) == (1, 1) and h % 16 == 0 and w % 16 == 0 and (mh, mw) == (h, w)
     assert peak == pytest.approx(1.0)  # [0, 1]、白字
     assert IMAGE > 0
+
+
+@pytest.mark.parametrize("name", ["a", "b", "c", "d"])
+def test_recognize_beams_lists_every_candidate_best_first(name):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from src.data.dataset import collate, image_to_tensor
+    from src.demo.models import recognize_beams
+    from tests import test_attention_maps as tiny
+
+    img = image_from_raster(white_paper())
+    model = tiny.tiny_d() if name == "d" else tiny.small(name)
+    beams = recognize_beams(model, img, beam_size=5, max_len=12)
+    assert len(beams) == 5
+    probs = [b.prob for b in beams]
+    assert probs == sorted(probs, reverse=True) and 0 < probs[-1] and probs[0] <= 1
+    if name == "d":
+        assert len({tuple(b.ids) for b in beams}) == 5
+        x, mask = model.transform(img).unsqueeze(0), torch.zeros(1, 1, 1, dtype=torch.bool)
+    else:
+        batch = collate([{"id": "", "latex": "", "img": image_to_tensor(img)}])
+        x, mask = batch["img"], batch["img_mask"]
+    assert model.generate(x, mask, beam_size=5, max_len=12) == [beams[0].latex]
+
+
+def test_format_beams():
+    pytest.importorskip("gradio")
+    from src.demo.app import format_beams
+    from src.demo.models import Candidate
+
+    text = format_beams(
+        [
+            Candidate("x ^ 2", 0.981),
+            Candidate("x ^ { 2 }", 0.9),
+            Candidate("", 0.5),
+            Candidate(r"\frac { x", 0.4),
+        ]
+    )
+    first, second, third, broken = text.split("\n\n")
+    assert first == "**1.**　$\\displaystyle x^{2}$　`x^{2}`　98.1%"
+    assert second.endswith("90.0%（與第 1 名相同）") and "沒有輸出" in third
+    assert "$" not in broken and r"`\frac{x`" in broken and "不完整" in broken
+    assert "beam size 為 1" in format_beams([Candidate("x")])
 
 
 def test_load_model_dispatches_by_config(tmp_path, monkeypatch):
@@ -446,7 +489,8 @@ def test_heatmap_is_reset_and_never_mixes_model_versions(tmp_path, monkeypatch):
     path = tmp_path / "c_crohme_ep1_exp1.00.pt"
     path.write_bytes(b"v1")
     monkeypatch.setattr(app.ModelStore, "get", lambda self, p, *, int8=False: p.read_bytes())
-    monkeypatch.setattr(app, "recognize", lambda *a, **k: ("x + 1", [7, 8]))
+    beams = [app.Candidate("x + 1", 0.9, [7, 8]), app.Candidate("x - 1", 0.8, [7, 9])]
+    monkeypatch.setattr(app, "recognize_beams", lambda *a, **k: beams)
     monkeypatch.setattr(app, "heatmap_value", lambda model, img, *rest: [model, *rest])
     monkeypatch.setattr(app, "has_attention", lambda model: True, raising=False)
     demo = app.build_app(tmp_path)
@@ -456,6 +500,7 @@ def test_heatmap_is_reset_and_never_mixes_model_versions(tmp_path, monkeypatch):
 
     result = run.fn(white_paper(), ".", path.name, 5, False)
     values = dict(zip([o._id for o in run.outputs], result, strict=True))
+    assert app.format_beams(beams) in result
     note = json.loads(values[heat.outputs[0]._id])  # 新結果出現時，舊熱力圖要先清掉
     assert note["items"] == [] and "計算" in note["note"]
 
