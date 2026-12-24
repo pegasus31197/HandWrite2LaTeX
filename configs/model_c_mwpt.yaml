@@ -1,5 +1,5 @@
 # 模型 C 的 MathWriting 預訓練（實驗；只用 CROHME 訓練的主結果見 model_c.yaml）
-# 負責：林玄晉。之後用 model_c_mwft.yaml 在 CROHME 上微調。
+# 負責：pegasus31197。之後用 model_c_mwft.yaml 在 CROHME 上微調。
 #
 #   python -m scripts.fetch_mathwriting
 #   python -m scripts.prepare_mathwriting

@@ -2,9 +2,9 @@
 
 在瀏覽器手寫或上傳照片 → 模型辨識成 LaTeX → 可以用拖曳的方式修正符號，並即時看到渲染與 SymPy 計算結果。
 也可以把同一張輸入一次交給 A–D 多個模型**並排比較**（見第 4 節之後的「並排比較」）。
-（負責：楊昕；並排比較：林玄晉）
+（負責：joe20051119；並排比較：pegasus31197）
 
-> 同一個資料夾裡還有林玄晉的 **Zenbook Duo 書寫板** Demo（`python -m src.demo.board`，說明見 repo 根目錄的 `README.md`）。兩者共用 `src/data/preprocess.py`：書寫板用筆跡輸入（`ink_to_image`），本 Demo 用點陣影像（`image_from_raster`）。
+> 同一個資料夾裡還有 pegasus31197 的 **Zenbook Duo 書寫板** Demo（`python -m src.demo.board`，說明見 repo 根目錄的 `README.md`）。兩者共用 `src/data/preprocess.py`：書寫板用筆跡輸入（`ink_to_image`），本 Demo 用點陣影像（`image_from_raster`）。
 
 ---
 

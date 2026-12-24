@@ -1,4 +1,4 @@
-"""模型 D 的評分與 CPU 推論時間（負責：楊昕）。
+"""模型 D 的評分與 CPU 推論時間（負責：joe20051119）。
 
     # 評分：輸出 id\\tref\\tpred 的 tsv（與 score_checkpoint 同格式），指標用凍結的 metrics
     python -m src.train.score_d --checkpoint runs/d_crohme/d_crohme_ep12_exp20.36.pt --beam 5

@@ -1,6 +1,6 @@
 # 模型 B 實驗結果
 
-DenseNet-B ＋ GRU ＋ Coverage Attention ｜ 張立璿 ｜ HandWrite2LaTeX
+DenseNet-B ＋ GRU ＋ Coverage Attention ｜ Loui-14 ｜ HandWrite2LaTeX
 
 ## 1. 結論
 
@@ -66,7 +66,7 @@ CROHME 2016 共 1,147 筆，2019 共 1,199 筆。現有紀錄只有微調組的�
 
 ## 5. 推論時間
 
-**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：4 執行緒、batch 1、Beam 5、暖機 10 張，再對 986 張逐張計算 `generate()` 耗時，torch 2.11.0。兩組都達到 <500 ms 的目標（以平均計），最慢的一筆也在 500 ms 內。
+**規格量測（12/24，pegasus31197 的 i5-10210U 筆電）**：4 執行緒、batch 1、Beam 5、暖機 10 張，再對 986 張逐張計算 `generate()` 耗時，torch 2.11.0。兩組都達到 <500 ms 的目標（以平均計），最慢的一筆也在 500 ms 內。
 
 | 組別 | 平均 | 中位數 | P90 | 最慢 | <500 ms |
 |---|---:|---:|---:|---:|---|

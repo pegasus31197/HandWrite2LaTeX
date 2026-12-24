@@ -1,6 +1,6 @@
 # 模型 C（DenseNet-B + Transformer decoder）結果整理
 
-最後更新：2026-12-24。負責：林玄晉。分支：`feat/train`。
+最後更新：2026-12-24。負責：pegasus31197。分支：`feat/train`。
 規格以 `CLAUDE.md` 為準；本檔只整理實驗、結果與決策，供審查。
 
 ## 1. 結論

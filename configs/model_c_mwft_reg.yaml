@@ -1,5 +1,5 @@
 # 模型 C：MathWriting 預訓練後在 CROHME 微調，加上正則化組合（實驗）
-# 負責：林玄晉。與 model_c_mwft.yaml 只差 train 區段最後四個鍵，用開發集比較兩者：
+# 負責：pegasus31197。與 model_c_mwft.yaml 只差 train 區段最後四個鍵，用開發集比較兩者：
 #
 #   python -m src.train.train --config configs/model_c_mwft_reg.yaml --out runs/c_mwft_reg
 #   python -m src.train.score_checkpoint --checkpoint runs/c_mwft_reg/last.pt \

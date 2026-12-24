@@ -1,4 +1,4 @@
-"""A–C 共用的訓練框架（負責：林玄晉）。
+"""A–C 共用的訓練框架（負責：pegasus31197）。
 
     python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
     python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme --resume

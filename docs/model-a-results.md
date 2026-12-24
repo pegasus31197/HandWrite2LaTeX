@@ -1,6 +1,6 @@
 # 模型 A（DenseNet-B + GRU decoder，無 attention）結果整理
 
-最後更新：2026-12-24。負責：黃茂駿。分支：`feat/huang-model-a`。
+最後更新：2026-12-24。負責：billy0621。分支：`feat/huang-model-a`。
 規格以 `CLAUDE.md` 為準；本檔整理模型 A 的實作、實驗結果、錯誤分析與審查重點。
 
 ## 1. 結論
@@ -105,7 +105,7 @@
 
 ### 4.3 推論時間
 
-**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 986 筆，torch 2.11.0。兩組都達到 <500 ms 的目標（以平均計）。
+**規格量測（12/24，pegasus31197 的 i5-10210U 筆電）**：batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 986 筆，torch 2.11.0。兩組都達到 <500 ms 的目標（以平均計）。
 
 | 組別 | 平均 | 中位數 | P90 | 最慢 | <500 ms |
 |---|---:|---:|---:|---:|---|

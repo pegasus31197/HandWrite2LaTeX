@@ -1,6 +1,6 @@
-# 模型 A 開發指南（給黃茂駿與 Gemini / Antigravity）
+# 模型 A 開發指南（給 billy0621 與 Gemini / Antigravity）
 
-> 作者：林玄晉（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-15。
+> 作者：pegasus31197（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-15。
 > 12/15 更新：共用 beam search 已完成，`generate(beam_size > 1)` 直接呼叫它（第 3 節）；A–C 都要另外跑「MathWriting 預訓練 + CROHME 微調」，步驟見 `docs/pretrain-finetune-guide.md`。
 > 規格以 repo 根目錄的 `CLAUDE.md` 為準（檔名是給 Claude Code 讀的，內容就是全組規格），本檔只說明「模型 A 要做什麼、怎麼接上現有程式」。
 
@@ -8,7 +8,7 @@
 
 1. 先讀 `CLAUDE.md`（全組規格）、本檔、`src/models/base.py`、`src/models/model_c.py`、`tests/test_model_c.py`、`src/train/registry.py`。模型 A 的寫法請盡量比照模型 C。
 2. 回覆使用繁體中文；程式碼、變數、技術名詞用英文。
-3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/`、`src/models/base.py`、`src/models/encoder.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請黃茂駿聯絡林玄晉，不要自己改。
+3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/`、`src/models/base.py`、`src/models/encoder.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請 billy0621 聯絡 pegasus31197，不要自己改。
 4. 只需要新增或修改這幾個檔案：`src/models/model_a.py`（新增）、`tests/test_model_a.py`（新增）、`configs/model_a.yaml`（新增）、`src/train/registry.py`（加一行）；預訓練 + 微調再加 `configs/model_a_pt.yaml`、`configs/model_a_ft.yaml`（新增）。
 5. 不要自己假設規格裡標【TBD】的項目（例如用開發集挑 best），遇到時先提醒。
 6. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
@@ -111,7 +111,7 @@ def next_token_logprobs(self, prefix, memory, memory_mask) -> Tensor:
 
 ```python
 # src/models/model_a.py
-"""模型 A：DenseNet-B encoder + GRU decoder（無 attention）（負責：黃茂駿）。"""
+"""模型 A：DenseNet-B encoder + GRU decoder（無 attention）（負責：billy0621）。"""
 
 
 class GRURecognizer(Recognizer):
@@ -147,7 +147,7 @@ MODEL_BUILDERS = {"a": _build_a, "c": _build_c}
 ```yaml
 # configs/model_a.yaml
 # 模型 A：DenseNet-B encoder（A–C 共用，不在這裡設定）+ GRU decoder（無 attention）
-# 負責：黃茂駿
+# 負責：billy0621
 model:
   name: a
   embed_dim: 256
@@ -198,7 +198,7 @@ overfit 測試在訓練前，建議把**所有** `nn.Dropout` 的 `p` 設成 0�
    ```bash
    python -m src.train.train --config configs/model_a.yaml --out runs/a_smoke --subset 64 --epochs 2
    ```
-3. 在要訓練的機器（Colab GPU）跑開訓前檢查，把最後的「開訓前檢查摘要」整段傳給林玄晉：
+3. 在要訓練的機器（Colab GPU）跑開訓前檢查，把最後的「開訓前檢查摘要」整段傳給 pegasus31197：
    ```bash
    python -m src.train.preflight --config configs/model_a.yaml
    ```
@@ -246,7 +246,7 @@ token = userdata.get("GH_TOKEN")
 ```
 斷線後重開 Colab，前三格照樣跑，最後一格加上 `--resume`，就會從 Drive 上的 `last.pt` 接著訓練。
 
-## 7. 要回報給林玄晉的東西
+## 7. 要回報給 pegasus31197 的東西
 
 | 時機 | 回報什麼 |
 |---|---|
@@ -262,4 +262,4 @@ token = userdata.get("GH_TOKEN")
 - **AMP 會不會影響 GRU？** CUDA 上框架用 fp16 autocast，`nn.GRU` 支援，不用特別處理。
 - **`generate` 的 `max_len` 包含什麼？** 包含 `<eos>`：最多產生 `max_len` 個 token，遇到 `<eos>` 就停。
 - **可以用 teacher forcing 以外的訓練方式嗎？** 先不要。A–C 都用 teacher forcing，比較才公平。
-- **val ExpRate 很低正常嗎？** 無 attention 的模型在 CROHME 上本來就弱，重點是它和 B、C 的差距。真正要擔心的情況是：30 個 epoch 後 val SER 都沒有下降，這時把 log 傳給林玄晉。
+- **val ExpRate 很低正常嗎？** 無 attention 的模型在 CROHME 上本來就弱，重點是它和 B、C 的差距。真正要擔心的情況是：30 個 epoch 後 val SER 都沒有下降，這時把 log 傳給 pegasus31197。

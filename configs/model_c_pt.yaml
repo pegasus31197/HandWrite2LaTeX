@@ -1,5 +1,5 @@
 # 模型 C：MathWriting 預訓練（A–C 共用做法，12/15 決定；見 docs/pretrain-finetune-guide.md）
-# 負責：林玄晉。與 model_c_mwpt.yaml 只差資料：剔除與開發集、test 相同的式子（乾淨版）。
+# 負責：pegasus31197。與 model_c_mwpt.yaml 只差資料：剔除與開發集、test 相同的式子（乾淨版）。
 #
 #   python -m scripts.prepare_mathwriting --out data/mathwriting_clean --no-png --exclude-tsv data/crohme_dev/val.tsv data/processed/test.tsv
 #   python -m src.train.train --config configs/model_c_pt.yaml --out runs/c_pt

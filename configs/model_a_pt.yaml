@@ -1,5 +1,5 @@
 # 模型 A：MathWriting 預訓練（A–C 共用做法，12/15 決定；見 docs/pretrain-finetune-guide.md）
-# 負責：黃茂駿
+# 負責：billy0621
 #
 #   python -m scripts.prepare_mathwriting --out data/mathwriting_clean --no-png --exclude-tsv data/crohme_dev/val.tsv data/processed/test.tsv
 #   python -m src.train.train --config configs/model_a_pt.yaml --out /content/drive/MyDrive/hw2latex/runs/a_pt --stop-after 5

@@ -1,5 +1,5 @@
 # 模型 D：微調預訓練 TrOCR（microsoft/trocr-small-handwritten）
-# 負責：楊昕。說明見 docs/model-d-guide.md 與 src/models/model_d.py。
+# 負責：joe20051119。說明見 docs/model-d-guide.md 與 src/models/model_d.py。
 #
 # 訓練：python -m src.train.train_d --config configs/model_d.yaml --out runs/d_crohme
 # 沒寫的鍵用 src/train/train_d.py 的 MODEL_DEFAULTS、TRAIN_DEFAULTS、DATA_DEFAULTS。

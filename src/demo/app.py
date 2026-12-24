@@ -1,4 +1,4 @@
-"""手寫數學式辨識 Demo（Gradio；負責：楊昕）。
+"""手寫數學式辨識 Demo（Gradio；負責：joe20051119）。
 
     python -m src.demo.app                         # 模型資料夾預設 demo_models/
     python -m src.demo.app --models runs/d_crohme  # 直接指向訓練輸出資料夾
