@@ -164,3 +164,18 @@ python -m src.demo.board --stub
 1. 啟動後瀏覽器會開書寫板 `http://127.0.0.1:8000/board`：把視窗拖到 C 面，按「全螢幕」。
 2. 在書寫板按「主螢幕」開結果頁（第一次會詢問「視窗管理」權限，允許後會直接開在主螢幕），按「全螢幕」。
 3. 寫完按「揭曉」（或 Enter）。偵測到觸控筆後會忽略手指（防手掌誤觸）；筆的橡皮擦端或側鍵可以擦掉整條筆畫。
+
+## 資料來源與授權
+
+課程專題，僅供學術與非商業用途。資料集不在 repo 內，由 `scripts/` 從官方來源下載。
+
+| 項目 | 用途 | 來源 | 授權 |
+|---|---|---|---|
+| CROHME 2014 / 2016 / 2019 | 訓練、開發集、test | [ICDAR 2023 CROHME 套件](https://zenodo.org/records/8428035)（Xie 等人，2023，DOI 10.5281/zenodo.8428035） | CC BY-NC-SA 3.0 |
+| MathWriting | A–C 的預訓練 | [google-research/mathwriting](https://github.com/google-research/google-research/tree/master/mathwriting)（Gervais 等人，2024，[arXiv:2404.10690](https://arxiv.org/abs/2404.10690)） | CC BY-NC-SA 4.0 |
+| TrOCR-small-handwritten | 模型 D 的預訓練權重 | [microsoft/trocr-small-handwritten](https://huggingface.co/microsoft/trocr-small-handwritten) | 模型頁未標示，以 Microsoft 公布的為準 |
+| KaTeX 0.19.1 | 書寫板顯示公式（`src/demo/static/vendor/katex/`） | [KaTeX](https://github.com/KaTeX/KaTeX) | MIT（見該資料夾的 `LICENSE`） |
+
+- `scripts/crohme2014/` 的 id 清單與標註修正表整理自 CROHME，其中 73 筆標註經過修正，沿用 CC BY-NC-SA 3.0。
+- 訓練好的模型權重（`.pt`）使用了上述資料，僅供非商業用途；轉載時請標示上述來源。
+- 本專案自己的程式碼尚未選定授權條款。
