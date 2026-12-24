@@ -111,7 +111,11 @@ class AttentionGRURecognizer(Recognizer):
     def generate(self, img, img_mask, beam_size=5, max_len=200):
         if beam_size == 1:
             return self.generate_with_attention(img, img_mask, max_len)[0]
-        return beam_search(_BeamSession(self), img, img_mask, beam_size, max_len)
+        return beam_search(self.step_model(), img, img_mask, beam_size, max_len)
+
+    def step_model(self):
+        """單次搜尋用的 ``StepModel``（見 ``src/models/beam_search.py``）；每次推論建立一個新的。"""
+        return _BeamSession(self)
 
 
 class _BeamSession:

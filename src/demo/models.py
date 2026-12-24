@@ -10,11 +10,12 @@ Demo 的下拉選單就會列出；換掉資料夾裡的檔案（同名覆蓋也
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import torch
 from PIL import Image
@@ -23,12 +24,14 @@ from src.data.dataset import collate, image_to_tensor
 from src.train import checkpoint
 
 __all__ = [
+    "Candidate",
     "ModelEntry",
     "ModelStore",
     "describe",
     "load_model",
     "model_index",
     "recognize",
+    "recognize_beams",
     "scan_models",
 ]
 
@@ -109,39 +112,53 @@ def load_model(path: str | Path, device: str | torch.device = "cpu") -> torch.nn
     return model.to(device).eval()
 
 
-def recognize(
-    model: torch.nn.Module,
-    img: Image.Image,
-    *,
-    beam_size: int = 1,
-    max_len: int = 200,
-    return_ids: bool = False,
-) -> str | tuple[str, list[int] | None]:
-    """``preprocess`` 過的影像（黑底白字）→ 以空白分隔 token 的 LaTeX。
+class Candidate(NamedTuple):
+    """beam search 的一個候選答案。"""
 
-    ``return_ids=True`` 時另外回傳模型 D 正規化前的 TrOCR id（不含起始與結尾；A–C 為 None）。
+    latex: str  # 以空白分隔的 token
+    prob: float | None = None  # 每個 token 機率的幾何平均（排名依據）；greedy 沒有
+    ids: list[int] | None = None  # 模型 D 正規化前的 TrOCR id（不含起始與結尾）；A–C 為 None
+
+
+def recognize_beams(
+    model: torch.nn.Module, img: Image.Image, *, beam_size: int = 5, max_len: int = 200
+) -> list[Candidate]:
+    """``preprocess`` 過的影像（黑底白字）→ 全部候選，由好到壞，最多 ``beam_size`` 個。
+
+    只搜尋一次；第 1 個與 ``model.generate`` 的結果相同。``beam_size=1``（greedy）只有 1 個。
     """
+    from src.models.beam_search import beam_search_nbest
     from src.models.model_d import TROCR_EOS_ID, TrOCRRecognizer, to_pixels
 
     param = next(model.parameters(), None)  # int8 模型的 Linear 權重不算 parameter，可能沒有
     device = param.device if param is not None else torch.device("cpu")
-    ids = None
     with torch.no_grad():
         if isinstance(model, TrOCRRecognizer):
             x = to_pixels(img, model.image_mode, model.image_size).unsqueeze(0).to(device)
-            out = model.generate_ids(x, beam_size=beam_size, max_len=max_len)
-            (pred,) = model.decode(out)
-            ids = out[0, 1:].tolist()
-            ids = ids[: ids.index(TROCR_EOS_ID)] if TROCR_EOS_ID in ids else ids
+            if beam_size > 1:
+                out, scores = model.generate_beams(x, beam_size=beam_size, max_len=max_len)
+            else:
+                out, scores = model.generate_ids(x, beam_size=1, max_len=max_len), [None]
+            rows = [row[1:] for row in out.tolist()]
+            rows = [r[: r.index(TROCR_EOS_ID)] if TROCR_EOS_ID in r else r for r in rows]
+            found = zip(model.decode(out), scores, rows, strict=True)
         else:
             batch = collate([{"id": "demo", "latex": "", "img": image_to_tensor(img)}])
-            (pred,) = model.generate(
-                batch["img"].to(device),
-                batch["img_mask"].to(device),
-                beam_size=beam_size,
-                max_len=max_len,
-            )
-    return (pred, ids) if return_ids else pred
+            x, mask = batch["img"].to(device), batch["img_mask"].to(device)
+            if beam_size > 1:
+                step = model.step_model() if hasattr(model, "step_model") else model
+                beams = beam_search_nbest(step, *step.encode(x, mask), beam_size, max_len)
+                found = [(" ".join(step.vocab.decode(ids)), score, None) for ids, score in beams]
+            else:
+                found = [(model.generate(x, mask, beam_size=1, max_len=max_len)[0], None, None)]
+    return [Candidate(t, None if s is None else math.exp(s), ids) for t, s, ids in found]
+
+
+def recognize(
+    model: torch.nn.Module, img: Image.Image, *, beam_size: int = 1, max_len: int = 200
+) -> str:
+    """``recognize_beams`` 最好的一個：以空白分隔 token 的 LaTeX。"""
+    return recognize_beams(model, img, beam_size=beam_size, max_len=max_len)[0].latex
 
 
 class ModelStore:

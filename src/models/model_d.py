@@ -205,7 +205,26 @@ class TrOCRRecognizer(Recognizer):
 
     @torch.no_grad()
     def generate_ids(self, img: Tensor, beam_size: int = 5, max_len: int = 200) -> Tensor:
-        """``generate`` 解碼前的 TrOCR id（以 ``DECODER_START_ID`` 開頭）；Demo 的熱力圖要用。"""
+        """``generate`` 解碼前的 TrOCR id（以 ``DECODER_START_ID`` 開頭）。"""
+        return self._search(img, beam_size, max_len)
+
+    @torch.no_grad()
+    def generate_beams(
+        self, img: Tensor, beam_size: int = 5, max_len: int = 200
+    ) -> tuple[Tensor, list[float]]:
+        """``beam_size`` ≥ 2 時的全部候選，由好到壞：（id，log-prob 總和 ÷ 長度）。第 1 條就是
+        ``generate_ids`` 的結果。``img`` 只能有一張圖。"""
+        out = self._search(
+            img,
+            beam_size,
+            max_len,
+            num_return_sequences=beam_size,
+            return_dict_in_generate=True,
+            output_scores=True,
+        )
+        return out.sequences, out.sequences_scores.tolist()
+
+    def _search(self, img: Tensor, beam_size: int, max_len: int, **kwargs):
         return self.model.generate(
             pixel_values=img,
             num_beams=beam_size,
@@ -214,6 +233,7 @@ class TrOCRRecognizer(Recognizer):
             decoder_start_token_id=DECODER_START_ID,
             eos_token_id=TROCR_EOS_ID,
             pad_token_id=TROCR_PAD_ID,
+            **kwargs,
         )
 
     def decode(self, ids: Tensor) -> list[str]:

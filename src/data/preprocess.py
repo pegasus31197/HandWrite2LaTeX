@@ -17,6 +17,7 @@
   4. 去掉零星雜點後，依筆跡的外框裁切，縮放到訓練用的大小（與 ``render.fit_ink`` 相同規則）。
   5. 調整筆畫粗細：訓練影像的筆畫約 3 px（增強時 2–4 px），估計縮放後的粗細，
      太粗就侵蝕、太細就膨脹，讓畫布上用粗筆寫的字也接近訓練分布。
+     粗到侵蝕救不回來時（單獨的減號、點、寫得很小的字），改抽出中心線、直接用 ``render`` 畫。
 
 torch 只在 ``to_batch`` 內 import；點陣影像的部分另外用到 numpy（gradio 的相依套件）。
 """
@@ -101,6 +102,8 @@ def to_batch(image: Image.Image) -> tuple["Tensor", "Tensor"]:
 # ---------------- 點陣影像（Sketchpad、照片） ----------------
 # 筆畫粗細（px）超出這個範圍才調整；訓練時增強範圍是 2–4 px
 STROKE_RANGE = (2.0, 4.5)
+# 照內容高度放大後筆畫會粗過這個值（單獨的減號、點、寫得很小的字）時，侵蝕救不回來，改抽中心線
+MAX_SCALED_STROKE = 12.0
 
 
 def to_gray(img: Image.Image | np.ndarray) -> Image.Image:
@@ -175,6 +178,75 @@ def _despeckle(mask: np.ndarray) -> np.ndarray:
     return out if out.any() else mask
 
 
+def _peel(ink: np.ndarray, step: int) -> np.ndarray:
+    """Zhang–Suen 細線化的半步：可以拿掉、又不會弄斷筆畫的邊緣像素。"""
+    p = np.pad(ink, 1).astype(np.int8)
+    n, s, w, e = p[:-2, 1:-1], p[2:, 1:-1], p[1:-1, :-2], p[1:-1, 2:]
+    ring = [n, p[:-2, 2:], e, p[2:, 2:], s, p[2:, :-2], w, p[:-2, :-2]]  # 順時針
+    count = sum(ring)
+    turns = sum((a == 0) & (b == 1) for a, b in zip(ring, ring[1:] + ring[:1], strict=True))
+    sides = (n * e * s, e * s * w) if step == 0 else (n * e * w, n * s * w)
+    return ink & (count >= 2) & (count <= 6) & (turns == 1) & (sides[0] == 0) & (sides[1] == 0)
+
+
+def centerline(gray: np.ndarray) -> Ink:
+    """黑底白字的筆畫 → 中心線，格式與訓練筆跡相同，可以直接交給 ``render``。"""
+    width = estimate_stroke_width(gray > 127)
+    if width is None:
+        return []
+    if width > 8:  # 照片的筆畫可能有幾十 px 粗：先縮小，細線化才不會太久
+        size = [max(1, round(n * 8 / width)) for n in gray.shape[::-1]]
+        gray = np.asarray(Image.fromarray(gray.astype(np.uint8)).resize(size, Image.BOX))
+    ink = gray > 127
+    radius = 0  # 剝幾層才變成一條線 ≈ 筆畫的半徑
+    while True:
+        before = ink
+        for step in (0, 1):
+            kept = ink & ~_peel(ink, step)
+            # 點剝到剩 2×2 時四個像素會同時被拿掉：整塊會消失的，留下左上角那個像素
+            near = (
+                np.asarray(Image.fromarray(kept).convert("L").filter(ImageFilter.MaxFilter(3))) > 0
+            )
+            gone = np.pad(ink & ~near, 1)
+            ink = kept | (gone & ~np.roll(gone, 1, 0) & ~np.roll(gone, 1, 1))[1:-1, 1:-1]
+        if (ink == before).all():
+            break
+        radius += 1
+
+    pixels = {(int(x), int(y)) for y, x in np.argwhere(ink)}
+    around = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
+    links = {
+        (x, y): [q for dx, dy in around if (q := (x + dx, y + dy)) in pixels] for x, y in pixels
+    }
+    spots = {p: (float(p[0]), float(p[1])) for p in pixels}
+    for _ in range(4 * radius):  # 磨掉像素的階梯；端點不動，線才不會縮短
+        spots = {
+            p: tuple(
+                sum(c) / (len(near) + 1) for c in zip(spots[p], *map(spots.get, near), strict=True)
+            )
+            if len(near) > 1
+            else spots[p]
+            for p, near in links.items()
+        }
+
+    strokes: Ink = []
+    left = set(pixels)
+    while left:
+        part, todo = [], [left.pop()]
+        while todo:
+            p = todo.pop()
+            part.append(p)
+            fresh = [q for q in links[p] if q in left]
+            left.difference_update(fresh)
+            todo += fresh
+        xs, ys = zip(*(spots[p] for p in part), strict=True)
+        if max(max(xs) - min(xs), max(ys) - min(ys)) <= radius:  # 點：細線化後剩下的短線沒有意義
+            strokes.append([(sum(xs) / len(xs), sum(ys) / len(ys))])
+        else:
+            strokes += [[spots[p], spots[q]] for p in part for q in links[p] if p < q]
+    return strokes
+
+
 def image_from_raster(img: Image.Image | np.ndarray, *, photo: bool | None = None) -> Image.Image:
     """Sketchpad／照片 → 與 ``data/processed`` 相同格式的灰階影像（黑底白字）。
 
@@ -208,6 +280,10 @@ def image_from_raster(img: Image.Image | np.ndarray, *, photo: bool | None = Non
     max_w, max_h = MAX_WIDTH - 2 * PADDING, MAX_HEIGHT - 2 * PADDING
     scale = min(TARGET_HEIGHT / h, max_h / h, max_w / w)
     new_w, new_h = max(1, round(w * scale)), max(1, round(h * scale))
+    if (estimate_stroke_width(crop > 127) or 0.0) * scale > MAX_SCALED_STROKE:
+        ink = centerline(crop)
+        if ink:
+            return render(ink)
     content = Image.fromarray(crop.astype(np.uint8)).resize((new_w, new_h), Image.LANCZOS)
 
     width = estimate_stroke_width(np.asarray(content) > 127)
