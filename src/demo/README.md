@@ -34,9 +34,10 @@ python -m src.demo.app
 1. 從 Drive 下載要用的 best checkpoint（見下表）。Google 會提示「無法掃描病毒」（檔案太大），按「仍要下載」即可。
    | 模型 | 檔案 | 大小 | test ExpRate（beam 5） | 下載 |
    |---|---|---|---|---|
+   | C：Transformer（預訓練 + 微調） | `c_crohme-pt_ep35_exp81.90.pt` | 25 MB | **64.81%** | [Google Drive](https://drive.google.com/file/d/1_70j3It4F7-BbRxNTEtD81f9WM3RRaGq/view?usp=drive_link) |
    | D：TrOCR-small（resize） | `d_crohme_ep16_exp74.43.pt` | 235 MB | 41.28% | [Google Drive](https://drive.google.com/file/d/1FeulUM2MtWJPw_cLCe4eaL6PijxdD6k0/view?usp=drive_link) |
 
-   其他模型訓練完成後由各負責人補上連結。
+   A、B 由各負責人補上連結。
 2. 放進 repo 根目錄的 `demo_models/`（不存在就自己建，或啟動一次會自動建立）。子資料夾也會被掃到。
 3. 在畫面上按「🔄 重新掃描」，下拉選單就會出現。
 
@@ -55,7 +56,7 @@ python -m src.demo.app --models runs/d_crohme_resize
 | 模型 | 狀態 |
 |---|---|
 | D：TrOCR | ✅ 已實測 |
-| A / B / C | 透過 `src/train/registry.py` 建立模型；**該模型要先在 registry 註冊**才能載入（目前只有 C） |
+| A / B / C | 透過 `src/train/registry.py` 建立模型；三個都已註冊，可以載入 |
 
 `.pt` 需為共用訓練框架存出的 best 檔（含 `model` 與 `config`）。
 檔名照規格 `{model}_{data}_ep{N}_exp{val}.pt` 時，下拉選單會顯示「D：TrOCR｜crohme｜ep16｜val 74.43%」並依 val ExpRate 排序；不照格式也能載入，只是顯示檔名。
