@@ -71,7 +71,7 @@ A–C 的 checkpoint 若有 EMA 權重會優先使用。
 |---|---|
 | 模型子資料夾 / 🔄 重新掃描 | 見第 2 節 |
 | 模型 | 要用哪一個 `.pt` |
-| beam size | 1 = greedy（最快）；5 = 報告主表的設定（較準、較慢） |
+| beam size | 預設 5 = 報告主表的設定（較準、較慢）；1 = greedy（最快） |
 | int8 加速 | 只限模型 D、CPU。速度約快 2 倍，ExpRate 約掉 1 pp |
 | ✍️ 現場手寫 | 先點畫布左邊的 🖌 畫筆，寫完按「辨識手寫」 |
 | 📷 照片 | 上傳、拍照或貼上圖片後按「辨識照片」。白紙黑字、光線均勻、字跡填滿畫面效果最好 |
@@ -85,6 +85,26 @@ A–C 的 checkpoint 若有 EMA 權重會優先使用。
 - **LaTeX 文字框**：可以直接修改，按 **Enter** 套用到下方方塊；右上角可複製。
 - **計算**：SymPy 能解析時顯示結果（計算、解方程、因式分解、化簡、驗算）；解析不了就不顯示。
 - **符號方塊與元件庫**：見下一節。
+
+#### 熱力圖（模型 B、C、D）
+
+辨識結果先出現，熱力圖隨後算好（要多跑一次模型，不計入「辨識 ms」）。
+點選符號會固定顯示它，滑過其他符號可暫時預覽，點選後也能按 ← → 切換；橘色越亮代表注意力越高，被注意到的筆跡也比較亮。
+
+| 模型 | 熱力圖 |
+|---|---|
+| A：GRU | 沒有。整張圖壓成一個向量，沒有「看哪裡」的資訊 |
+| B：GRU + attention | 每個符號一張，就是模型實際使用的 attention |
+| C：Transformer | 最後一層 decoder、所有 head 的平均 |
+| D：TrOCR | 最後一層 decoder、所有 head 的平均；一個符號由多個 token 組成時再取平均 |
+
+- 熱力圖沿著畫面上的答案重新計算，所以 beam 5 的結果也對得上。模型 D 用正規化前的原始輸出計算；
+  正規化改了順序或寫法（例如 `x^2_i` → `x_{i}^{2}`）而對不回去時，改用正規化後的答案，並在圖下方註明。
+- 顏色以每張圖自己的最大值為準，不能拿兩張圖的亮度互相比較。
+- 只看得出大概位置：B、C 每格 16 × 16 px；D 固定 24 × 24 格，`resize` 版在寬 1024 px 的式子上約
+  43 × 5 px 一格。`{`、`}` 沒有筆跡，不列出；
+  `^`、`_`、`\frac` 這類結構符號的熱力圖不一定落在單一筆畫上。
+- 用符號方塊修改答案後，熱力圖仍是模型原本的辨識結果。
 
 ---
 
@@ -147,6 +167,8 @@ python -m src.demo.app [--models 資料夾] [--device cpu|cuda] [--host 127.0.0.
 | `src/demo/app.py` | Gradio 介面與事件 |
 | `src/demo/models.py` | 掃描模型資料夾、載入 A–D、快取（檔案換掉自動重載）、單張推論 |
 | `src/demo/editor.js`、`editor.css` | 拖曳符號編輯器（`gr.HTML` 自訂元件） |
+| `src/demo/heatmap.py`、`heatmap.js`、`heatmap.css` | 熱力圖的資料格式與前端 |
+| `src/eval/attention_maps.py` | 從模型 B、C、D 取出 attention、疊在影像上（測試：`tests/test_attention_maps.py`） |
 | `src/demo/palette.py` | 元件庫分類、符號顯示文字 |
 | `src/demo/sympy_eval.py` | LaTeX token → SymPy 的小型 parser 與計算 |
 | `src/data/preprocess.py` | 手寫 / 照片 → 與訓練一致的影像格式 |

@@ -110,17 +110,29 @@ def load_model(path: str | Path, device: str | torch.device = "cpu") -> torch.nn
 
 
 def recognize(
-    model: torch.nn.Module, img: Image.Image, *, beam_size: int = 1, max_len: int = 200
-) -> str:
-    """``preprocess`` 過的影像（黑底白字）→ 以空白分隔 token 的 LaTeX。"""
-    from src.models.model_d import TrOCRRecognizer, to_pixels
+    model: torch.nn.Module,
+    img: Image.Image,
+    *,
+    beam_size: int = 1,
+    max_len: int = 200,
+    return_ids: bool = False,
+) -> str | tuple[str, list[int] | None]:
+    """``preprocess`` 過的影像（黑底白字）→ 以空白分隔 token 的 LaTeX。
+
+    ``return_ids=True`` 時另外回傳模型 D 正規化前的 TrOCR id（不含起始與結尾；A–C 為 None）。
+    """
+    from src.models.model_d import TROCR_EOS_ID, TrOCRRecognizer, to_pixels
 
     param = next(model.parameters(), None)  # int8 模型的 Linear 權重不算 parameter，可能沒有
     device = param.device if param is not None else torch.device("cpu")
+    ids = None
     with torch.no_grad():
         if isinstance(model, TrOCRRecognizer):
             x = to_pixels(img, model.image_mode, model.image_size).unsqueeze(0).to(device)
-            (pred,) = model.generate(x, None, beam_size=beam_size, max_len=max_len)
+            out = model.generate_ids(x, beam_size=beam_size, max_len=max_len)
+            (pred,) = model.decode(out)
+            ids = out[0, 1:].tolist()
+            ids = ids[: ids.index(TROCR_EOS_ID)] if TROCR_EOS_ID in ids else ids
         else:
             batch = collate([{"id": "demo", "latex": "", "img": image_to_tensor(img)}])
             (pred,) = model.generate(
@@ -129,7 +141,7 @@ def recognize(
                 beam_size=beam_size,
                 max_len=max_len,
             )
-    return pred
+    return (pred, ids) if return_ids else pred
 
 
 class ModelStore:
@@ -141,10 +153,15 @@ class ModelStore:
         self._cache: dict[tuple[str, int, int, bool], torch.nn.Module] = {}
         self._lock = threading.Lock()
 
+    @staticmethod
+    def version(path: str | Path) -> tuple[int, int]:
+        """（修改時間、大小）：和之前不同就代表檔案被換掉了。"""
+        st = Path(path).stat()
+        return st.st_mtime_ns, st.st_size
+
     def get(self, path: str | Path, *, int8: bool = False) -> torch.nn.Module:
         p = Path(path)
-        st = p.stat()
-        key = (str(p.resolve()), st.st_mtime_ns, st.st_size, int8)
+        key = (str(p.resolve()), *self.version(p), int8)
         with self._lock:
             if key not in self._cache:
                 # 同一個檔案的舊版本（被覆蓋）一併丟掉，再依容量淘汰最舊的

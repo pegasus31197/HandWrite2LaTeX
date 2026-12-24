@@ -6,6 +6,7 @@
 - 模型資料夾：放進（或換掉）訓練輸出的 ``*.pt``，按「重新掃描」就會出現在下拉選單；
   同名檔案被覆蓋時，下次辨識會自動重新載入。畫面上可篩選模型根目錄內的子資料夾。
 - 輸入：現場手寫（畫布）或照片（上傳、相機、剪貼簿），都經過 ``src/data/preprocess.py``。
+- 熱力圖（模型 B、C、D）：辨識後選一個符號，顯示模型寫出它時注意影像的哪裡。
 - 輸出：LaTeX、KaTeX 渲染、SymPy 計算 / 化簡（能解析才顯示），
   以及旁邊的符號方塊編輯器：從元件庫拖曳替換、插入、刪除、調換符號，結果即時更新。
 """
@@ -13,24 +14,39 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import gradio as gr
 from PIL import Image
 
 from src.data.normalize import normalize, tokenize
 from src.data.preprocess import image_from_raster
+from src.demo.heatmap import NO_ATTENTION, heatmap_error, heatmap_note, heatmap_value
 from src.demo.models import REPO_ROOT, ModelStore, model_index, recognize
 from src.demo.palette import LABELS, build_palette
 from src.demo.sympy_eval import evaluate
+from src.eval.attention_maps import has_attention
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODELS = REPO_ROOT / "demo_models"
 KATEX = [{"left": "$$", "right": "$$", "display": True}]
+
+
+class Recognition(NamedTuple):
+    """一次辨識的內容，給熱力圖用。"""
+
+    path: Path
+    version: tuple[int, int]  # ModelStore.version：權重檔被換掉就不能再解釋這個答案
+    int8: bool
+    img: Image.Image
+    tokens: list[str]
+    ids: list[int] | None  # 模型 D 正規化前的輸出
+    seq: int  # 越晚完成的辨識越大，前端用來丟掉晚到的舊熱力圖
 
 
 def editor_value(tokens: list[str], origin: str) -> str:
@@ -58,6 +74,10 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
     palette = build_palette(REPO_ROOT / "vocab.txt")
     editor_js = (HERE / "editor.js").read_text(encoding="utf-8")
     editor_css = (HERE / "editor.css").read_text(encoding="utf-8")
+    heat_js = (HERE / "heatmap.js").read_text(encoding="utf-8")
+    heat_css = (HERE / "heatmap.css").read_text(encoding="utf-8")
+    # 從目前時間（毫秒）開始：伺服器重開後，還開著的網頁也不會把新結果當成舊的
+    sequence = itertools.count(int(time.time() * 1000))
 
     def choices(folder: str) -> list[tuple[str, str]]:
         return [(entry.label, key) for key, entry in model_index(root, folder).items()]
@@ -90,10 +110,11 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         entry = model_index(root, folder).get(model_key) if model_key else None
         if entry is None:
             raise gr.Error("請重新掃描並選擇清單內的模型。")
+        version = store.version(entry.path)
         t0 = time.perf_counter()
         model = store.get(entry.path, int8=int8)
         t1 = time.perf_counter()
-        pred = recognize(model, img, beam_size=int(beam))
+        pred, ids = recognize(model, img, beam_size=int(beam), return_ids=True)
         t2 = time.perf_counter()
         tokens = tokenize(pred)
         latex, rendered, calc = show_results(tokens)
@@ -101,7 +122,24 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         info = f"{load}辨識 {1000 * (t2 - t1):.0f} ms（{store.device}，beam {int(beam)}" + (
             "，int8）" if int8 else "）"
         )
-        return editor_value(tokens, "model"), img, latex, rendered, calc, info
+        last = Recognition(entry.path, version, int8, img, tokens, ids, next(sequence))
+        # 先清掉上一筆的熱力圖
+        waiting = heatmap_note("計算熱力圖中…" if has_attention(model) else NO_ATTENTION, last.seq)
+        return editor_value(tokens, "model"), img, latex, rendered, calc, info, last, waiting
+
+    def show_heatmap(last: Recognition) -> str:
+        """辨識結果先顯示，再算熱力圖；要多跑一次 encoder 與 decoder，不計入辨識時間。"""
+        try:
+            changed = store.version(last.path) != last.version
+        except OSError:  # 檔案不在了
+            changed = True
+        if changed:
+            return heatmap_note("模型檔已被更換或移除，請重新辨識。", last.seq)
+        try:
+            model = store.get(last.path, int8=last.int8)
+        except Exception as exc:  # 例如模型已被擠出快取、重新載入時連不到 Hugging Face
+            return heatmap_error(exc, last.seq)
+        return heatmap_value(model, last.img, last.tokens, last.ids, last.seq)
 
     def on_edit(value: str) -> tuple[str, str, str]:
         try:
@@ -131,7 +169,7 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                     status = gr.Markdown()
                     with gr.Row():
                         beam = gr.Slider(
-                            1, 5, value=1, step=1, label="beam size（1 = greedy，最快）"
+                            1, 5, value=5, step=1, label="beam size（5 = 報告設定；1 最快）"
                         )
                         int8 = gr.Checkbox(False, label="int8 加速（CPU，只限模型 D）")
                 with gr.Tabs():
@@ -163,6 +201,13 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                     buttons=["copy"],
                 )
                 calc = gr.Markdown(latex_delimiters=KATEX)
+                gr.Markdown("**熱力圖**：模型寫出每個符號時在看哪裡（模型 B、C、D）")
+                heat = gr.HTML(
+                    heatmap_note("辨識後顯示。"),
+                    html_template='<div class="hme-heat"></div>',
+                    css_template=heat_css,
+                    js_on_load=heat_js,
+                )
                 gr.Markdown("**符號方塊**：拖曳元件庫的符號到方塊上即可替換")
                 editor = gr.HTML(
                     editor_value([], "model"),
@@ -173,18 +218,24 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                     labels=json.dumps(LABELS, ensure_ascii=False),
                 )
 
-        outputs = [editor, pre, latex, rendered, calc, info]
-        go_sketch.click(
+        last = gr.State()
+        outputs = [editor, pre, latex, rendered, calc, info, last, heat]
+        by_sketch = go_sketch.click(
             lambda im, f, m, b, q: run(im, f, m, b, q, photo=False),
             [sketch, folder, model, beam, int8],
             outputs,
+            concurrency_id="recognize",  # 手寫與照片排同一個隊伍：先按的先完成，畫面留下最後按的
         )
-        go_photo.click(
+        by_photo = go_photo.click(
             lambda im, f, m, b, q: run(im, f, m, b, q, photo=True),
             [photo, folder, model, beam, int8],
             outputs,
+            concurrency_id="recognize",
         )
         editor.change(on_edit, editor, [latex, rendered, calc])
+        for done in (by_sketch, by_photo):
+            # 預設的 "once" 會略過「上一張還在算」時的新觸發，畫面就停在上一筆的熱力圖
+            done.success(show_heatmap, last, heat, trigger_mode="always_last")
         latex.submit(on_latex, latex, [editor, latex, rendered, calc])
         rescan.click(refresh, [folder, model], [model, status])
         folder.submit(refresh, [folder, model], [model, status])
