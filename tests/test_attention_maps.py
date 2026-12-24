@@ -102,21 +102,28 @@ def test_model_d_maps(mode, extent, img):
     torch.testing.assert_close(maps.weights.sum((1, 2)), torch.ones(len(TOKENS)))
 
 
-def d_pieces(model, img, text: str):
-    """用訓練時的 ``tgt_in`` 直接算每個 piece 的 attention；測試用 tokenizer 一個字元一個 piece。"""
-    from src.models.model_d import collate_d
-
-    batch = collate_d([{"id": "", "latex": text, "img": model.transform(img)}], model.tokenizer)
+def d_attention(model, img, tgt_in):
+    """直接問模型：讀入 ``tgt_in`` 時每個 piece 的 attention（最後一個是 </s>，去掉）。"""
+    pixels = model.transform(img).unsqueeze(0)
     with torch.no_grad():
         out = model.model(
-            encoder_outputs=(model.model.encoder(pixel_values=batch["img"]).last_hidden_state,),
-            decoder_input_ids=batch["tgt_in"],
+            encoder_outputs=(model.model.encoder(pixel_values=pixels).last_hidden_state,),
+            decoder_input_ids=tgt_in,
             output_attentions=True,
         )
     pieces = out.cross_attentions[-1][0].mean(0)[:, 1:]  # 去掉 [CLS]
     pieces = pieces / pieces.sum(1, keepdim=True)
-    assert pieces.shape == (len(text) + 1, 16)  # 最後一個是 </s>
     return pieces[:-1].reshape(-1, 4, 4)
+
+
+def d_pieces(model, img, text: str):
+    """用訓練時的 ``tgt_in`` 算參考值；測試用 tokenizer 一個字元一個 piece。"""
+    from src.models.model_d import collate_d
+
+    batch = collate_d([{"id": "", "latex": text, "img": model.transform(img)}], model.tokenizer)
+    pieces = d_attention(model, img, batch["tgt_in"])
+    assert len(pieces) == len(text)
+    return pieces
 
 
 def d_ids(model, text: str) -> list[int]:
@@ -146,6 +153,17 @@ def test_model_d_uses_the_generated_ids_when_normalize_adds_braces(img):
     assert maps.weights[[2, 4]].count_nonzero() == 0
     note = json.loads(heatmap_value(model, img, tokens, d_ids(model, "x^2+y")))["note"]
     assert REPLAYED not in note
+
+
+def test_model_d_ignores_special_tokens_inside_a_symbol(img):
+    """``<unk>`` 解碼後沒有文字：夾在 ``\\frac`` 中間時不能算進平均。"""
+    model = tiny_d()
+    ids = d_ids(model, r"\frac{x}{2}")
+    ids.insert(3, 3)  # \fr <unk> ac
+    maps = attention_maps(model, img, tokenize(r"\frac{x}{2}"), ids)
+    assert not maps.replayed
+    pieces = d_attention(model, img, torch.tensor([[2, *ids]]))
+    torch.testing.assert_close(maps.weights[0], pieces[[0, 1, 2, 4, 5]].mean(0))
 
 
 def test_model_d_says_so_when_the_answer_cannot_be_aligned(img):
