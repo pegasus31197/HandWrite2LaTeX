@@ -1,13 +1,13 @@
 # 模型 C（DenseNet-B + Transformer decoder）結果整理
 
-最後更新：2026-12-16。負責：林玄晉。分支：`feat/train`。
+最後更新：2026-12-24。負責：林玄晉。分支：`feat/train`。
 規格以 `CLAUDE.md` 為準；本檔只整理實驗、結果與決策，供審查。
 
 ## 1. 結論
 
 - **最終版 C：`c_crohme-pt_ep35_exp81.90.pt`（乾淨版預訓練 + 微調，ep35）+ beam 5。**
   CROHME 2014 test：ExpRate **64.81%**、≤1 77.18%、≤2 85.70%、SER 8.52%；
-  i5-10210U 平均推論 **352.2 ms**。`CLAUDE.md`「評估」的四個目標全部達成。
+  i5-10210U 平均推論 **341.3 ms**。`CLAUDE.md`「評估」的四個目標全部達成。
 - 預訓練 + 微調對只用 CROHME 的 baseline：test +22.21 pp（42.60% → 64.81%，beam 5，McNemar p = 4.2e-41），
   開發集 +21.82 pp（最終版 beam 5 對 baseline greedy；baseline 在開發集沒跑 beam）；11 token 以上的式子進步最多（+24～30 pp）。
 - beam 5 對 greedy：最終版 +1.02 pp（test）、+0.85 pp（開發集，p = 0.0012）；對 baseline 沒有幫助（test −0.10 pp）。
@@ -131,13 +131,18 @@ mwpt2，mwft2 的 val 分數可能偏高，不能和其他模型的 val 直接�
 
 ### 4.4 推論時間
 
-| 條件 | 結果 |
-|---|---|
-| **規格**：i5-10210U、batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 986 筆 | **平均 352.2 ms**（中位數 280.8、P90 702.8、最慢 1,773.9 ms）；目標 <500 ms |
-| RTX 5070、batch 32（評分時的速度，非規格） | 最終版 beam 5：64.8 ms/筆（test） |
+**規格量測（12/24）**：i5-10210U、batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 986 筆。兩組都達標（以平均計）。
 
+| 組別 | 平均 | 中位數 | P90 | 最慢 | <500 ms |
+|---|---:|---:|---:|---:|---|
+| 只用 CROHME（ep171） | 363.0 ms | 294.6 ms | 736.7 ms | 1,577.8 ms | ✅ |
+| **預訓練 + 微調（ep35，最終版）** | **341.3 ms** | 270.9 ms | 663.0 ms | 1,570.0 ms | ✅ |
+
+- 評分時的速度（RTX 5070、batch 32，非規格）：最終版 beam 5 為 64.8 ms/筆（test）。
 - 量測指令：`python -m src.train.time_inference --checkpoint runs/c_ft/c_crohme-pt_ep35_exp81.90.pt --data data/processed`
   （筆電、插電、torch 2.11.0）。時間隨式子長度增加，長式子會超過 500 ms；規格看平均。
+- 最終版在同一台筆電量過兩次：12/16 平均 352.2 ms（中位數 280.8、P90 702.8、最慢 1,773.9 ms）、12/24 平均 341.3 ms，相差 3%。
+  主表用 12/24 的數字，因為 A、B、D 也是同一天量的。
 
 ## 5. 分析
 

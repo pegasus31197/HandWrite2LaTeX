@@ -1,6 +1,6 @@
 # 模型 A（DenseNet-B + GRU decoder，無 attention）結果整理
 
-最後更新：2026-12-22。負責：黃茂駿。分支：`feat/huang-model-a`。
+最後更新：2026-12-24。負責：黃茂駿。分支：`feat/huang-model-a`。
 規格以 `CLAUDE.md` 為準；本檔整理模型 A 的實作、實驗結果、錯誤分析與審查重點。
 
 ## 1. 結論
@@ -14,7 +14,7 @@
 - **beam 5 相較 greedy**：
   - 最終版 test：ExpRate **+3.65 pp**（22.11% → 25.76%，p = 1.705e-08）；開發集：**+1.84 pp**（17.73% → 19.57%，p = 1.826e-05）。
   - 只用 CROHME 基準組：test +0.30 pp（p = 0.4531）、開發集 +0.21 pp（p = 0.3323），差異均不顯著。
-- **定位與目標說明**：模型 A 為全組的「無 attention 基準線」，僅透過 masked mean pooling 把整張影像壓成單一固定 context 向量，無法隨著解碼步驟聚焦不同符號位置。因此未達 `CLAUDE.md` 的總體目標（ExpRate ≥35%、≤2 ≥55%、SER <15%）屬架構預期；短式子（1–10 token）test ExpRate 已達 48.88%（≤2 達 82.04%），但 21 token 以上大幅衰退，明確呈現缺乏 attention 的瓶頸，作為模型 B（GRU + Coverage Attention）與模型 C（Transformer）比較 attention 價值的對照。
+- **定位與目標說明**：模型 A 為全組的「無 attention 基準線」，僅透過 masked mean pooling 把整張影像壓成單一固定 context 向量，無法隨著解碼步驟聚焦不同符號位置。因此未達 `CLAUDE.md` 的總體目標（ExpRate ≥35%、≤2 ≥55%、SER <15%）屬架構預期，推論時間則達標（i5-10210U 平均 193.5 ms，目標 <500 ms，第 4.3 節）；短式子（1–10 token）test ExpRate 已達 48.88%（≤2 達 82.04%），但 21 token 以上大幅衰退，明確呈現缺乏 attention 的瓶頸，作為模型 B（GRU + Coverage Attention）與模型 C（Transformer）比較 attention 價值的對照。
 
 ## 2. 評估方式與注意事項
 
@@ -105,7 +105,14 @@
 
 ### 4.3 推論時間
 
-小組指定的 **i5-10210U（batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 986 筆）尚未量測**。請有該台筆電的組員協助執行：
+**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 986 筆，torch 2.11.0。兩組都達到 <500 ms 的目標（以平均計）。
+
+| 組別 | 平均 | 中位數 | P90 | 最慢 | <500 ms |
+|---|---:|---:|---:|---:|---|
+| 只用 CROHME（ep131） | 230.7 ms | 160.9 ms | 369.2 ms | 3,250.7 ms | ✅ |
+| **預訓練 + 微調（ep90，最終版）** | **193.5 ms** | 144.3 ms | 318.8 ms | 3,268.8 ms | ✅ |
+
+量測指令（基準組換成 `a_crohme_ep131_exp54.30.pt`）：
 
 ```bash
 python -m src.train.time_inference --checkpoint a_crohme-pt_ep90_exp61.99.pt --data data/processed
