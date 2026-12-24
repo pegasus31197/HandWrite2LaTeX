@@ -10,7 +10,13 @@ import pytest
 from PIL import Image, ImageDraw, ImageOps
 
 from src.data.normalize import normalize, tokenize
-from src.data.preprocess import estimate_stroke_width, image_from_raster, otsu_threshold, to_gray
+from src.data.preprocess import (
+    centerline,
+    estimate_stroke_width,
+    image_from_raster,
+    otsu_threshold,
+    to_gray,
+)
 from src.data.render import PADDING, TARGET_HEIGHT
 from src.demo.palette import SPECIAL_TOKENS, build_palette, token_label
 
@@ -104,6 +110,23 @@ def test_preprocess_flat_input_matches_training(ink, brush):
     assert out.size == pytest.approx(ref.size, abs=12)
     widths = [estimate_stroke_width(np.asarray(im) > 127) for im in (out, ref)]
     assert widths[0] == pytest.approx(widths[1], abs=0.5)
+
+
+@pytest.mark.parametrize("brush", [6, 9, 12])
+def test_centerline_keeps_every_dot(brush):
+    """點剝到剩 2×2 像素時不能整個消失；會不會發生取決於點落在哪個小數位置。"""
+    k = 4  # 放大畫再縮小：有反鋸齒，座標可以有小數，和瀏覽器的畫布一樣
+    for step in range(16):
+        dx, dy = step % 4 / 4, step // 4 / 4
+        canvas = Image.new("L", (400 * k, 60 * k), 0)
+        draw = ImageDraw.Draw(canvas)
+        dots = [(20 + dx, 30 + dy), (60 + dy, 31 + dx), (100 + dx, 30)]
+        for x, y in dots:
+            box = (x - brush / 2, y - brush / 2, x + brush / 2, y + brush / 2)
+            draw.ellipse([v * k for v in box], fill=255)
+        ink = centerline(np.asarray(canvas.reduce(k)))
+        assert [len(stroke) for stroke in ink] == [1, 1, 1], (dx, dy)
+    assert centerline(np.full((2, 2), 255.0)) == [[(0.0, 0.0)]]
 
 
 @pytest.mark.parametrize(

@@ -201,7 +201,13 @@ def centerline(gray: np.ndarray) -> Ink:
     while True:
         before = ink
         for step in (0, 1):
-            ink = ink & ~_peel(ink, step)
+            kept = ink & ~_peel(ink, step)
+            # 點剝到剩 2×2 時四個像素會同時被拿掉：整塊會消失的，留下左上角那個像素
+            near = (
+                np.asarray(Image.fromarray(kept).convert("L").filter(ImageFilter.MaxFilter(3))) > 0
+            )
+            gone = np.pad(ink & ~near, 1)
+            ink = kept | (gone & ~np.roll(gone, 1, 0) & ~np.roll(gone, 1, 1))[1:-1, 1:-1]
         if (ink == before).all():
             break
         radius += 1
