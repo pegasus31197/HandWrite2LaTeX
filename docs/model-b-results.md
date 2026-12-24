@@ -66,9 +66,11 @@ CROHME 2016 共 1,147 筆，2019 共 1,199 筆。現有紀錄只有微調組的�
 
 ## 5. 推論時間
 
-小組指定的 **i5-10210U 單張延遲尚未量測**。條件為 4 執行緒、batch 1、Beam 5、暖機 10 張，再對 986 張逐張計算 `generate()` 平均耗時。
+**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：4 執行緒、batch 1、Beam 5、暖機 10 張，再對 986 張逐張計算 `generate()` 耗時，torch 2.11.0。微調組 `b_crohme-pt_ep68_exp79.19.pt` **平均 142.9 ms**（中位數 126.5、P90 243.4、最慢 433.7 ms），達到 <500 ms 的目標。
 
-下表用原始評分 JSON 的 `seconds × 1000 ÷ n` 換算 Colab GPU 批次平均值。每批最多 32 張，包含資料載入、傳輸與生成，無法據此判斷 CPU 單張是否達到 500 ms 目標。
+量測指令：`python -m src.train.time_inference --checkpoint b_crohme-pt_ep68_exp79.19.pt --data data/processed`
+
+下表是 Colab GPU 的批次平均值，僅供參考，不是規格量測值。由原始評分 JSON 的 `seconds × 1000 ÷ n` 換算，每批最多 32 張，包含資料載入、傳輸與生成。
 
 | 正式測試 | Greedy（ms/張） | Beam 5（ms/張） |
 |---|---:|---:|

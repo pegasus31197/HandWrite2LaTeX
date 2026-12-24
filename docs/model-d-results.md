@@ -1,19 +1,19 @@
 # 模型 D（TrOCR-small 微調）結果整理
 
-最後更新：2026-12-21。負責：楊昕。分支：`feat/y-model-d`。
+最後更新：2026-12-24。負責：楊昕。分支：`feat/y-model-d`。
 規格以 `CLAUDE.md` 為準；本檔只整理實驗、結果與決策，供審查。實作說明見 `docs/model-d-guide.md`。
 
 ## 1. 結論
 
 - **最終版 D：`d_crohme_ep16_exp74.43.pt`（`image_mode: resize`，ep16）+ beam 5。**
   CROHME 2014 test：ExpRate **41.28%**、≤1 59.94%、≤2 67.14%、SER 17.75%。
-  - `CLAUDE.md`「評估」的目標：ExpRate ≥35% ✅、≤2 ≥55% ✅、SER <15% ❌、推論 <500 ms ❌（見第 4.4 節）。
+  - `CLAUDE.md`「評估」的目標：ExpRate ≥35% ✅、≤2 ≥55% ✅、SER <15% ❌、推論 <500 ms ❌（i5-10210U 平均 1,613 ms，見第 4.4 節）。
 - 影像處理 resize（直接縮放成 384×384）優於 pad（白邊補成正方形再縮放）：
   test +3.65 pp（37.63% → 41.28%，beam 5，McNemar p = 0.011）；進步集中在 11–20 token 的式子（+10.45 pp，p = 0.0003），
   ≤10 token 兩者相同。val 也是 resize 較高（74.43% vs 70.59%），選擇依據是 val。
 - beam 5 對 greedy：+0.41 pp（只有 beam 對 8 筆、只有 greedy 對 4 筆，p = 0.39），量不出差異；
-  greedy 的推論時間只有 beam 5 的約 37%。
-- int8 dynamic quantization（CPU）：beam 5 推論時間 1,151 → 536 ms（−53%），ExpRate −1.12 pp（41.28% → 40.16%）。
+  greedy 的推論時間只有 beam 5 的約 37%（Ryzen 7 8845HS）。
+- int8 dynamic quantization（CPU，Ryzen 7 8845HS）：beam 5 推論時間 1,151 → 536 ms（−53%），ExpRate −1.12 pp（41.28% → 40.16%）。
 - 與只用 CROHME 訓練的 C baseline（42.60%）接近，低於 B、C 的預訓練 + 微調版（59.13%、64.81%）：
   大型的一般手寫文字預訓練（6,160 萬參數）沒有比 MathWriting 數學式預訓練的小模型（C：638 萬參數）有效（第 5.4 節）。
 
@@ -107,18 +107,21 @@
 
 ### 4.4 推論時間
 
+**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：最終版 resize fp32、batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 全部 986 筆。
+**平均 1,613 ms**（中位數 1,338、最慢 13,784 ms），未達 <500 ms 的目標。量測指令：
+`python -m src.train.score_d --checkpoint <pt> --split test --device cpu --beam 5 --threads 4 --time`。
+
+以下是 AMD Ryzen 7 8845HS（筆電）的數字，不是規格機器，只用來比較設定：
+
 | 條件 | beam 5 平均（中位數） | greedy 平均（中位數） |
 |---|---|---|
 | resize fp32 | 1,151 ms（922） | 430 ms（373） |
 | resize int8 | 536 ms（446） | 247 ms（217） |
 | pad fp32 | 1,142 ms（930） | 424 ms（371） |
 
-- 第 4.3、4.4 節沿用舊版計時結果。當時以測試集前 10 筆暖機，只計其餘 **976 筆** 的 `generate()` 時間（batch 1、4 threads、torch 2.11.0）。
-- 修正後先暖機 10 筆，再從第 1 筆重跑 **全部 986 筆**。完整計時結果待補，現有準確率仍以 986 筆計算。
-  重測指令為 `python -m src.train.score_d --checkpoint <pt> --split test --device cpu --beam 5 --threads 4 --time`。
-- **硬體不是規格的 i5-10210U**，是 AMD Ryzen 7 8845HS（筆電）。規格機器上的數字待補（第 7 節）。
-  Ryzen 單核效能較高，規格機器上預期更慢，beam 5 不會達到 <500 ms。
-- D 比 C 慢約 3 倍以上的原因：encoder 輸入固定 384×384（576 個 patch，與式子大小無關），decoder 每一步都要 attend 全部 patch；參數量是 C 的 9.7 倍。
+- 第 4.3 節與上表沿用舊版計時結果。當時以測試集前 10 筆暖機，只計其餘 **976 筆** 的 `generate()` 時間（batch 1、4 threads、torch 2.11.0）。
+- greedy、int8 與 pad 沒有在 i5-10210U 上量。
+- 同一台 i5-10210U 上 C 平均 352.2 ms，D 約為 4.6 倍。原因：encoder 輸入固定 384×384（576 個 patch，與式子大小無關），decoder 每一步都要 attend 全部 patch；參數量是 C 的 9.7 倍。
 
 ## 5. 分析
 
@@ -202,7 +205,7 @@ test 逐筆比較（beam 5）：只有 resize 對 112 筆、只有 pad 對 76 �
 
 ## 7. 待辦
 
-1. 在 i5-10210U 上量 D 的推論時間（`src/train/time_inference.py` 只支援 A–C，D 用第 4.4 節的指令），補進第 4.4 節。
+1. ~~在 i5-10210U 上量 D 的推論時間~~（12/24 完成，見第 4.4 節）。
 2. （選擇性）開發集評分：本機 CPU 約需數小時，建議用 Colab；`--data data/crohme_dev --split val`。
 3. （選擇性）第 5.1 節 resize 進步的原因：用不同 seed 各重訓一次，分開影像處理與訓練隨機性的影響。
 4. （選擇性）pad 的 best 在 ep19，訓練更多 epoch 是否還會進步。
