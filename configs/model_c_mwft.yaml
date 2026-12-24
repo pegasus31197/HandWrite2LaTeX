@@ -1,5 +1,5 @@
 # 模型 C：MathWriting 預訓練後，在 CROHME 上微調（實驗）
-# 負責：林玄晉。先跑完 model_c_mwpt.yaml。
+# 負責：pegasus31197。先跑完 model_c_mwpt.yaml。
 #
 #   python -m src.train.train --config configs/model_c_mwft.yaml --out runs/c_mwft
 #

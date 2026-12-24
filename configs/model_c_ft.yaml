@@ -1,5 +1,5 @@
 # 模型 C：MathWriting 預訓練後在 CROHME 微調（A–C 共用做法，12/15 決定；見 docs/pretrain-finetune-guide.md）
-# 負責：林玄晉。與 model_c_mwft_reg.yaml 只差 init_from（改用乾淨版預訓練）與 data.name。
+# 負責：pegasus31197。與 model_c_mwft_reg.yaml 只差 init_from（改用乾淨版預訓練）與 data.name。
 #
 #   python -m src.train.train --config configs/model_c_ft.yaml --out runs/c_ft
 #

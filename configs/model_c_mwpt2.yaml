@@ -1,5 +1,5 @@
 # 模型 C 的 MathWriting 擴充預訓練 mwpt2（實驗；與 model_c_mwpt.yaml 只差資料與 epoch 數）
-# 負責：林玄晉。之後用 model_c_mwft2.yaml 在 CROHME 上微調，用開發集與 mwft_reg 比較。
+# 負責：pegasus31197。之後用 model_c_mwft2.yaml 在 CROHME 上微調，用開發集與 mwft_reg 比較。
 #
 #   python -m scripts.prepare_mathwriting --out data/mathwriting2 --no-png --splits train valid test synthetic --recover-label --exclude-tsv data/crohme_dev/val.tsv data/processed/test.tsv
 #   python -m src.train.train --config configs/model_c_mwpt2.yaml --out runs/c_mwpt2

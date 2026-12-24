@@ -1,9 +1,9 @@
 # 手寫數學式辨識 Demo 使用指南
 
 在瀏覽器手寫或上傳照片 → 模型辨識成 LaTeX → 可以用拖曳的方式修正符號，並即時看到渲染與 SymPy 計算結果。
-（負責：楊昕）
+（負責：joe20051119）
 
-> 同一個資料夾裡還有林玄晉的 **Zenbook Duo 書寫板** Demo（`python -m src.demo.board`，說明見 repo 根目錄的 `README.md`）。兩者共用 `src/data/preprocess.py`：書寫板用筆跡輸入（`ink_to_image`），本 Demo 用點陣影像（`image_from_raster`）。
+> 同一個資料夾裡還有 pegasus31197 的 **Zenbook Duo 書寫板** Demo（`python -m src.demo.board`，說明見 repo 根目錄的 `README.md`）。兩者共用 `src/data/preprocess.py`：書寫板用筆跡輸入（`ink_to_image`），本 Demo 用點陣影像（`image_from_raster`）。
 
 ---
 

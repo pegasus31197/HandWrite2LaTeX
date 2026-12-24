@@ -1,6 +1,6 @@
-# 模型 D（TrOCR 微調）+ Demo 開發指南（給楊昕與 AI 助手）
+# 模型 D（TrOCR 微調）+ Demo 開發指南（給 joe20051119 與 AI 助手）
 
-> 作者：林玄晉（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-10。
+> 作者：pegasus31197（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-10。
 > 規格以 repo 根目錄的 `CLAUDE.md` 為準（檔名是給 Claude Code 讀的，內容就是全組規格），本檔只說明「要做什麼、怎麼接上現有程式」。
 > 模型 D 是你確定負責的部分。第 6 節的 Gradio Demo 與第 7 節的自建測試集來自分工建議，**還沒經組內確認**。
 
@@ -8,7 +8,7 @@
 
 1. 先讀 `CLAUDE.md`（全組規格）、本檔、`src/models/base.py`、`src/data/dataset.py`、`src/train/checkpoint.py`、`src/train/train.py`（D 的訓練流程要照它的慣例）。
 2. 回覆使用繁體中文；程式碼、變數、技術名詞用英文。
-3. **不可修改**（全組共用或已凍結）：`src/data/`（Demo 的 `src/data/preprocess.py` 例外，見第 6 節）、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請楊昕聯絡林玄晉，不要自己改。
+3. **不可修改**（全組共用或已凍結）：`src/data/`（Demo 的 `src/data/preprocess.py` 例外，見第 6 節）、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請 joe20051119 聯絡 pegasus31197，不要自己改。
 4. 不要自己假設規格裡標【TBD】的項目，遇到時先提醒。
 5. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
 6. import 一律從 repo 根目錄寫（`from src.data.dataset import CrohmeDataset`），腳本用 `python -m ...` 執行；專案不打包成 package。
@@ -106,7 +106,7 @@ TrOCR 的設定細節（漏掉的話訓練會靜悄悄地出錯）：
 ## 5. 評估
 
 - test 一律不剔除，分母 986；預測與標註都經過 `normalize` → `tokenize` 再比較。指標一律呼叫 `src/eval/metrics.py`，不可自己重算。
-- 共用評估腳本（`src/eval/evaluate.py`，張立璿負責，建議中）會提供 `score` 指令，吃 `id\tref\tpred` 格式的 tsv。D 用自己的程式產生同格式的 tsv，例如 `results/d_test_beam5.tsv`，再用同一個指令打分數。
+- 共用評估腳本（`src/eval/evaluate.py`，Loui-14 負責，建議中）會提供 `score` 指令，吃 `id\tref\tpred` 格式的 tsv。D 用自己的程式產生同格式的 tsv，例如 `results/d_test_beam5.tsv`，再用同一個指令打分數。
 - **推論時間要及早量**：規格是 i5-10210U、batch=1、beam=5、4 threads、< 500 ms。TrOCR small 約 6 千萬參數，DeiT 要處理 576 個 patch，CPU 上很可能超過 500 ms。訓練完成前就先用預訓練權重量一次，超過的話把數字回報給組內，不要等到最後才發現。
 
 ## 6. Gradio Demo（建議分工，待確認；目標 12/31）
@@ -175,7 +175,7 @@ token = userdata.get("GH_TOKEN")
 
 斷線後重開 Colab，前兩格照樣跑，最後一格加上 `--resume`。
 
-## 9. 要回報給林玄晉的東西
+## 9. 要回報給 pegasus31197 的東西
 
 | 時機 | 回報什麼 |
 |---|---|

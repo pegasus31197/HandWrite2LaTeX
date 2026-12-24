@@ -1,6 +1,6 @@
 # 模型 D（TrOCR-small 微調）結果整理
 
-最後更新：2026-12-24。負責：楊昕。分支：`feat/y-model-d`。
+最後更新：2026-12-24。負責：joe20051119。分支：`feat/y-model-d`。
 規格以 `CLAUDE.md` 為準；本檔只整理實驗、結果與決策，供審查。實作說明見 `docs/model-d-guide.md`。
 
 ## 1. 結論
@@ -107,7 +107,7 @@
 
 ### 4.4 推論時間
 
-**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：最終版 resize fp32、batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 全部 986 筆。
+**規格量測（12/24，pegasus31197 的 i5-10210U 筆電）**：最終版 resize fp32、batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 全部 986 筆。
 **平均 1,613 ms**（中位數 1,338、最慢 13,784 ms），未達 <500 ms 的目標。量測指令：
 `python -m src.train.score_d --checkpoint <pt> --split test --device cpu --beam 5 --threads 4 --time`。
 

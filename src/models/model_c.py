@@ -1,4 +1,4 @@
-"""模型 C：DenseNet-B encoder + Transformer decoder（負責：林玄晉）。
+"""模型 C：DenseNet-B encoder + Transformer decoder（負責：pegasus31197）。
 
 架構：
 

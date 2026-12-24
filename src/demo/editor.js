@@ -1,4 +1,4 @@
-// 符號方塊編輯器（gr.HTML 的 js_on_load；負責：楊昕）
+// 符號方塊編輯器（gr.HTML 的 js_on_load；負責：joe20051119）
 //
 // props.value：JSON 字串 {"tokens": [...], "origin": "model" | "edit" | "text", "seq": n}
 // props.palette：JSON 字串 [{"group", "items": [{"label", "tokens", "title"}]}]

@@ -1,5 +1,5 @@
 # 模型 A：DenseNet-B encoder（A–C 共用，不在這裡設定）+ GRU decoder（無 attention）
-# 負責：黃茂駿
+# 負責：billy0621
 #
 # 訓練：python -m src.train.train --config configs/model_a.yaml --out runs/a_crohme
 # train / data 沒寫的鍵用 src/train/train.py 的 TRAIN_DEFAULTS、DATA_DEFAULTS。

@@ -1,5 +1,5 @@
 # 模型 D 最終版：image_mode resize（其餘與 model_d.yaml 相同）
-# 負責：楊昕。結果見 docs/model-d-results.md（best：d_crohme_ep16_exp74.43.pt）。
+# 負責：joe20051119。結果見 docs/model-d-results.md（best：d_crohme_ep16_exp74.43.pt）。
 #
 # 訓練：python -m src.train.train_d --config configs/model_d_resize.yaml --out runs/d_crohme_resize
 model:

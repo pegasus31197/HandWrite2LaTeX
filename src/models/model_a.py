@@ -1,4 +1,4 @@
-"""模型 A：DenseNet-B encoder + GRU decoder（無 attention）（負責：黃茂駿）。
+"""模型 A：DenseNet-B encoder + GRU decoder（無 attention）（負責：billy0621）。
 
 架構：
 

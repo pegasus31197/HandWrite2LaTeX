@@ -1,5 +1,5 @@
 # 模型 C：DenseNet-B encoder（A–C 共用，不在這裡設定）+ Transformer decoder
-# 負責：林玄晉。超參數參考 BTTR / CoMER 在 CROHME 上的設定。
+# 負責：pegasus31197。超參數參考 BTTR / CoMER 在 CROHME 上的設定。
 #
 # 訓練：python -m src.train.train --config configs/model_c.yaml --out runs/c_crohme
 # train / data 沒寫的鍵用 src/train/train.py 的 TRAIN_DEFAULTS、DATA_DEFAULTS。

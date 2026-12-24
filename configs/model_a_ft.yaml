@@ -1,5 +1,5 @@
 # 模型 A：MathWriting 預訓練後在 CROHME 微調（A–C 共用做法，12/15 決定；見 docs/pretrain-finetune-guide.md）
-# 負責：黃茂駿
+# 負責：billy0621
 #
 #   python -m src.train.train --config configs/model_a_ft.yaml --out /content/drive/MyDrive/hw2latex/runs/a_ft --stop-after 25
 #

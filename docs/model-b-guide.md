@@ -1,14 +1,14 @@
-# 模型 B + 評估腳本 開發指南（給張立璿與 AI 助手）
+# 模型 B + 評估腳本 開發指南（給 Loui-14 與 AI 助手）
 
-> 作者：林玄晉（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-15。
+> 作者：pegasus31197（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-15。
 > 規格以 repo 根目錄的 `CLAUDE.md` 為準（檔名是給 Claude Code 讀的，內容就是全組規格），本檔只說明「要做什麼、怎麼接上現有程式」。
-> 模型 B 是你確定負責的部分。12/15 更新：共用 beam search 已由林玄晉完成（第 5 節，不用寫）；A–C 都要另外跑「MathWriting 預訓練 + CROHME 微調」，步驟見 `docs/pretrain-finetune-guide.md`。第 6 節的評估腳本來自分工建議，**還沒經組內確認**。
+> 模型 B 是你確定負責的部分。12/15 更新：共用 beam search 已由 pegasus31197 完成（第 5 節，不用寫）；A–C 都要另外跑「MathWriting 預訓練 + CROHME 微調」，步驟見 `docs/pretrain-finetune-guide.md`。第 6 節的評估腳本來自分工建議，**還沒經組內確認**。
 
 ## 0. 給 AI 助手的指示（請先讀完再動手）
 
 1. 先讀 `CLAUDE.md`（全組規格）、本檔、`src/models/base.py`、`src/models/model_c.py`、`tests/test_model_c.py`、`src/train/registry.py`。模型 B 的寫法請盡量比照模型 C。
 2. 回覆使用繁體中文；程式碼、變數、技術名詞用英文。
-3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請張立璿聯絡林玄晉，不要自己改。
+3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請 Loui-14 聯絡 pegasus31197，不要自己改。
 4. 不要自己假設規格裡標【TBD】的項目（例如用開發集挑 best），遇到時先提醒。
 5. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
 6. import 一律從 repo 根目錄寫（`from src.models.encoder import DenseNetEncoder`），腳本用 `python -m ...` 執行；專案不打包成 package。
@@ -86,7 +86,7 @@ prepare 完成時應該印出 train 8,392、val 442、test 986。`8834 / 8836` �
 | `coverage_kernel` | 5 | coverage conv 的 kernel 大小（奇數，padding = k // 2） |
 | `dropout` | 0.3 | 輸出層前的 dropout |
 
-> 林玄晉已在 CPU 上用這個架構的原型確認過：兩筆資料、約 200 步後 eval 模式下 token 全對。
+> pegasus31197 已在 CPU 上用這個架構的原型確認過：兩筆資料、約 200 步後 eval 模式下 token 全對。
 
 ### 熱力圖
 提供一個方法，回傳每個輸出 token 對應的 attention：
@@ -122,7 +122,7 @@ B 的 attention 和 coverage 是逐步累積的，最簡單的寫法是在 `next
 
 ```yaml
 # 模型 B：DenseNet-B encoder（A–C 共用，不在這裡設定）+ GRU + coverage attention
-# 負責：張立璿
+# 負責：Loui-14
 model:
   name: b
   embed_dim: 256
@@ -176,7 +176,7 @@ for m in model.modules():
 
 ## 5. 共用 beam search（12/15 已完成，不用寫）
 
-林玄晉已經寫好 `src/models/beam_search.py`（測試在 `tests/test_beam_search.py`），模型 C 已接上。模型 B 只要：
+pegasus31197 已經寫好 `src/models/beam_search.py`（測試在 `tests/test_beam_search.py`），模型 C 已接上。模型 B 只要：
 
 - 提供第 3 節的 `encode`、`next_token_logprobs`。
 - `generate(beam_size > 1)` 呼叫 `beam_search(self, img, img_mask, beam_size=beam_size, max_len=max_len)`；寫法照抄 `TransformerRecognizer.generate`，或看 `docs/pretrain-finetune-guide.md` 第 3 節。
@@ -187,7 +187,7 @@ for m in model.modules():
 
 規格見 `CLAUDE.md`「評估」，該段【凍結】：test 不剔除任何樣本，分母固定 986；預測和標註都經過 `normalize` → `tokenize` 再比較。指標一律呼叫 `src/eval/metrics.py`，**不可自己重算**。
 
-- 已經有的（林玄晉寫的，可以參考或重用）：
+- 已經有的（pegasus31197 寫的，可以參考或重用）：
   - `python -m src.train.score_checkpoint --checkpoint <best.pt> --split test [--beam 5]`：A–C 的 predict + 打分數，輸出 `id\tref\tpred` 的 tsv，依長度分組。
   - `python -m src.train.time_inference --checkpoint <best.pt> --data data/processed`：推論時間（照規格：CPU、4 threads、batch 1、beam 5、warm-up 10）。
   - `python -m scripts.analyze_errors <tsv> [--compare <tsv>]`：錯誤分析與兩個模型的 McNemar 檢定。
@@ -207,7 +207,7 @@ for m in model.modules():
    ```bash
    python -m src.train.train --config configs/model_b.yaml --out runs/b_smoke --subset 64 --epochs 2
    ```
-3. 在要訓練的機器跑 preflight，把最後的「開訓前檢查摘要」整段傳給林玄晉：
+3. 在要訓練的機器跑 preflight，把最後的「開訓前檢查摘要」整段傳給 pegasus31197：
    ```bash
    python -m src.train.preflight --config configs/model_b.yaml
    ```
@@ -248,7 +248,7 @@ token = userdata.get("GH_TOKEN")
 
 斷線後重開 Colab，前兩格照樣跑，最後一格加上 `--resume`，就會從 Drive 上的 `last.pt` 接著訓練。
 
-## 9. 要回報給林玄晉的東西
+## 9. 要回報給 pegasus31197 的東西
 
 | 時機 | 回報什麼 |
 |---|---|

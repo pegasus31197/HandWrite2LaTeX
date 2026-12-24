@@ -2,12 +2,13 @@
 
 兩種輸入：
 
-- 筆跡（Zenbook Duo 書寫板，``src/demo/board.py``；負責：林玄晉）：``ink_from_json`` →
+- 筆跡（Zenbook Duo 書寫板，``src/demo/board.py``；負責：pegasus31197）：``ink_from_json`` →
   ``ink_to_image``。筆跡座標直接用訓練資料的 ``render`` 渲染，所以內容高 100 px、
   padding 8 px、黑底白字、反鋸齒都與 ``data/processed`` 的影像相同，不經過點陣影像的裁切與縮放。
-- 點陣影像（Gradio Sketchpad、照片，``src/demo/app.py``；負責：楊昕）：``image_from_raster``，
-  步驟如下，結果同樣是黑底白字（0 = 背景）、筆跡內容高 ``TARGET_HEIGHT``（100 px）、
-  內容寬 ≤ ``MAX_WIDTH - 2 * PADDING``、高 ≤ ``MAX_HEIGHT - 2 * PADDING``、四周 padding 8 px：
+- 點陣影像（Gradio Sketchpad、照片，``src/demo/app.py``；負責：joe20051119）：
+  ``image_from_raster``，步驟如下，結果同樣是黑底白字（0 = 背景）、
+  筆跡內容高 ``TARGET_HEIGHT``（100 px）、內容寬 ≤ ``MAX_WIDTH - 2 * PADDING``、
+  高 ≤ ``MAX_HEIGHT - 2 * PADDING``、四周 padding 8 px：
 
   1. 轉灰階（透明背景先疊在白底上）。
   2. 判斷底色：背景亮（白紙、白畫布）就反相，讓筆畫是亮的。

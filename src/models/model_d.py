@@ -1,4 +1,4 @@
-"""模型 D：微調預訓練 TrOCR（``microsoft/trocr-small-handwritten``）。負責：楊昕。
+"""模型 D：微調預訓練 TrOCR（``microsoft/trocr-small-handwritten``）。負責：joe20051119。
 
 和 A–C 的差異（``src/models/base.py`` 允許的例外）：
 

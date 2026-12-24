@@ -1,4 +1,4 @@
-"""模型 D（TrOCR 微調）的訓練程式（負責：楊昕）。慣例與 ``src/train/train.py`` 相同。
+"""模型 D（TrOCR 微調）的訓練程式（負責：joe20051119）。慣例與 ``src/train/train.py`` 相同。
 
     python -m src.train.train_d --config configs/model_d.yaml --out runs/d_crohme
     python -m src.train.train_d --config configs/model_d.yaml --out runs/d_crohme --resume

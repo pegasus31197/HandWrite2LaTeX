@@ -2,7 +2,7 @@
 
 NCUE 深度學習期末專題，4 人。
 里程碑：12/10 資料管線凍結、12/24 模型訓練完成、12/31 報告 + Demo。
-模型負責人：A 黃茂駿、B 張立璿、C 林玄晉、D 楊昕。
+模型負責人：A billy0621、B Loui-14、C pegasus31197、D joe20051119。
 
 > 本檔是規格的唯一來源（single source of truth）。規格變更一律透過 PR 修改本檔，
 > 合併後再同步到 claude.ai Project 的說明。
@@ -108,7 +108,7 @@ NCUE 深度學習期末專題，4 人。
 - `max_len = 200`（含 `<eos>`）。
 
 ## 模型
-- A–C 共用 encoder：DenseNet-B（WAP 設定），輸出 1/16 解析度的 feature map 與 mask。唯一實作：`src/models/encoder.py` 的 `DenseNetEncoder`（負責：林玄晉）。
+- A–C 共用 encoder：DenseNet-B（WAP 設定），輸出 1/16 解析度的 feature map 與 mask。唯一實作：`src/models/encoder.py` 的 `DenseNetEncoder`（負責：pegasus31197）。
   - 介面：`forward(img, img_mask) -> (feat, mask)`；`feat` 為 `(B, 684, ceil(H/16), ceil(W/16))`，`mask` 為 `(B, ceil(H/16), ceil(W/16))` bool、True = padding；16×16 區塊內有任一有效像素即算有效。H、W 不是 16 的倍數時 encoder 自己在右、下補 0。
   - 架構：7×7 conv（48 ch、stride 2）+ 2×2 max pool → 3 個 dense block（bottleneck、每個 16 層、growth rate 24）、之間 2 個 transition（channel × 0.5、2×2 avg pool）→ BatchNorm；dropout 0.2；約 2.98 M 參數。
   - A–C 各自建立一份、從頭訓練（不用 ImageNet 權重），程式與超參數相同，不在各模型 config 裡改；位置編碼、降維、pooling 由各 decoder 處理。A–C 開訓後視同凍結。
@@ -137,7 +137,7 @@ class Recognizer(nn.Module):
 - Python 3.11、PyTorch 2.11.0（cu128 wheel 的最後一版）；套件版本鎖在 `requirements.txt`。
 - seed=42、AMP、YAML config、TensorBoard 紀錄。
 - 以 val ExpRate 選 best checkpoint；命名格式 `{model}_{data}_ep{N}_exp{val}.pt`，放在共享 Drive。
-- 共用訓練框架（負責：林玄晉）：`python -m src.train.train --config configs/model_{a,b,c}.yaml --out <輸出資料夾>`，中斷後加 `--resume` 續訓。
+- 共用訓練框架（負責：pegasus31197）：`python -m src.train.train --config configs/model_{a,b,c}.yaml --out <輸出資料夾>`，中斷後加 `--resume` 續訓。
   - 設定檔三個區段：`model`（`name` 對應 `src/train/registry.py` 的 `MODEL_BUILDERS`）、`train`、`data`；沒寫的鍵用 `src/train/train.py` 的預設值，打錯的鍵會報錯。
   - AdamW；線性 warmup 後 cosine 降到 `lr × min_lr_ratio`；CUDA 上 fp16 autocast + GradScaler，loss 以 float32 計算；grad clip 1.0。
   - 每個 epoch 用 val 跑 greedy `generate`、以 `src/eval/metrics.py` 算 ExpRate 挑 best（同分看 SER）。`{exp}` 為 val ExpRate 的百分比、小數兩位（如 `c_crohme_ep37_exp43.21.pt`）。

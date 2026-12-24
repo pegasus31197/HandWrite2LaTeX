@@ -1,7 +1,7 @@
 # MathWriting 預訓練 + CROHME 微調 + beam search（A–C 共用做法）
 
 12/15 決定：A、B、C 都用同一套做法，主表的比較才公平。規格以 `CLAUDE.md` 為準，本檔是操作步驟。
-寫給：黃茂駿（A）、張立璿（B）與 AI 助手。做法與數字來自模型 C 的實驗（`docs/model-c-results.md`）。
+寫給：billy0621（A）、Loui-14（B）與 AI 助手。做法與數字來自模型 C 的實驗（`docs/model-c-results.md`）。
 
 ## 1. 為什麼要做
 
@@ -163,9 +163,9 @@ def generate(self, img, img_mask, beam_size=5, max_len=200):
 - `data/mathwriting_clean`：101,851 筆、23,712 種式子（MathWriting 人寫 train 通過 vocab 與寫法過濾 102,349 筆，再剔除與開發集／test 相同的 498 筆）。
 - 模型 C：預訓練 + 微調在 RTX 5070 約 4.5 h；開發集 beam 5 為 64.45%、CROHME 2014 test 為 64.81%（乾淨版，12/16；細節見 `docs/model-c-results.md`）。
 - 建議時程：12/16 前準備好資料與兩個設定檔、接上 beam search；12/22 前跑完預訓練與微調；
-  12/23 前回報開發集分數（greedy、beam 5）給林玄晉。
+  12/23 前回報開發集分數（greedy、beam 5）給 pegasus31197。
 
-## 7. 要回報給林玄晉的東西
+## 7. 要回報給 pegasus31197 的東西
 
 | 時機 | 回報什麼 |
 |---|---|

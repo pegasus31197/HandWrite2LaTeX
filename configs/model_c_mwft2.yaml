@@ -1,5 +1,5 @@
 # 模型 C：mwpt2 預訓練後在 CROHME 微調（實驗）
-# 負責：林玄晉。除了 init_from 與 data.name，與 model_c_mwft_reg.yaml 完全相同，
+# 負責：pegasus31197。除了 init_from 與 data.name，與 model_c_mwft_reg.yaml 完全相同，
 # 開發集上的差異就只來自預訓練資料：
 #
 #   python -m src.train.train --config configs/model_c_mwft2.yaml --out runs/c_mwft2
