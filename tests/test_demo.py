@@ -76,22 +76,34 @@ def test_preprocess_empty_and_black_background():
     assert out.max() == 255 and np.median(out) == 0
 
 
-def test_preprocess_minus_and_dot_stay_thin():
-    """單一減號、點：不能把筆畫粗細當成內容高度放大成大色塊（訓練時筆畫約 3 px）。"""
-    from src.data.render import MAX_WIDTH, render
+@pytest.mark.parametrize("brush", [6, 12])
+@pytest.mark.parametrize(
+    "ink",
+    [
+        [[(400, 180), (520, 180)]],
+        [[(400, 180), (520, 172)]],  # 稍微寫斜（約 3.8°）
+        [[(400, 180), (520, 168)]],  # 約 5.7°
+        [[(400, 180), (600, 170)]],
+        [[(400, 180)]],
+        [[(400, 180)], [(440, 180)], [(480, 180)]],
+        [[(400, 170), (480, 170)], [(400, 195), (480, 195)]],
+    ],
+    ids=["minus", "slanted", "steeper", "long", "dot", "cdots", "equals"],
+)
+def test_preprocess_flat_input_matches_training(ink, brush):
+    """減號、點這類很扁的輸入：不能把筆畫粗細當成內容高度，放大成大色塊。"""
+    from src.data.render import render
 
-    minus = Image.new("L", (1000, 360), 255)
-    ImageDraw.Draw(minus).line([(400, 180), (520, 180)], fill=0, width=8)
-    out = image_from_raster(minus)
-    ref = render([[(0, 0), (10, 0)]])  # 訓練資料的減號：高度 0 的筆跡
-    assert out.width == pytest.approx(ref.width, abs=4) and out.width <= MAX_WIDTH
-    assert out.height <= ref.height + 4  # 不是 1008×100 的白條
-    assert 1.5 <= estimate_stroke_width(np.asarray(out) > 127) <= 4.5
-
-    dot = Image.new("L", (1000, 360), 255)
-    ImageDraw.Draw(dot).ellipse([(495, 175), (505, 185)], fill=0)
-    out = image_from_raster(dot)
-    assert max(out.size) <= 2 * PADDING + 8 and np.asarray(out).max() == 255
+    canvas = Image.new("L", (1000, 360), 255)
+    draw = ImageDraw.Draw(canvas)
+    for stroke in ink:
+        draw.line(stroke, fill=0, width=brush)
+        for x, y in stroke:
+            draw.ellipse((x - brush / 2, y - brush / 2, x + brush / 2, y + brush / 2), fill=0)
+    out, ref = image_from_raster(canvas), render(ink)
+    assert out.size == pytest.approx(ref.size, abs=12)
+    widths = [estimate_stroke_width(np.asarray(im) > 127) for im in (out, ref)]
+    assert widths[0] == pytest.approx(widths[1], abs=0.5)
 
 
 @pytest.mark.parametrize(
