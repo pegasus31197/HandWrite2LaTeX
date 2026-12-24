@@ -19,6 +19,7 @@ import argparse
 import itertools
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -41,7 +42,7 @@ KATEX = [{"left": "$$", "right": "$$", "display": True}]
 SYMPY_TIMEOUT = 2.0  # 秒；與書寫板（src/demo/sympy_view.py）相同
 # SymPy 可能算很久（例如 9^{9^{9}}），而且大整數運算不釋放 GIL，用執行緒會卡住整個伺服器，
 # 所以放在子行程跑，逾時就結束子行程、不顯示計算結果（見 sympy_worker.py）
-_sympy_worker = SympyWorker("src.demo.sympy_eval:evaluate")
+_sympy_worker = SympyWorker("src.demo.sympy_eval:evaluate", warm_up="1+1")
 
 
 def evaluate_with_timeout(latex: str, timeout: float = SYMPY_TIMEOUT):
@@ -285,11 +286,13 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
             lambda im, f, k, b, q: compare(im, f, k, b, q, photo=False),
             [sketch, folder, compare_models, beam, int8],
             [pre, compare_out],
+            concurrency_id="recognize",  # 與辨識排隊：同時跑會互搶 CPU，辨識時間就不準
         )
         cmp_photo.click(
             lambda im, f, k, b, q: compare(im, f, k, b, q, photo=True),
             [photo, folder, compare_models, beam, int8],
             [pre, compare_out],
+            concurrency_id="recognize",
         )
         editor.change(on_edit, editor, [latex, rendered, calc])
         for done in (by_sketch, by_photo):
@@ -319,6 +322,8 @@ def main(argv: list[str] | None = None) -> int:
     models_dir.mkdir(parents=True, exist_ok=True)
     print(f"模型資料夾：{models_dir.resolve()}（把 .pt 放進去，或用 --models 指定）")
     demo = build_app(models_dir, args.device)
+    # 子行程會重新載入整個 app（數秒）：先在背景準備好，第一次辨識就不用等
+    threading.Thread(target=evaluate_with_timeout, args=("1+1",), daemon=True).start()
     demo.launch(server_name=args.host, server_port=args.port, share=args.share)
     return 0
 

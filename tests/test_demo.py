@@ -382,6 +382,28 @@ def test_app_defaults_to_report_beam_size(tmp_path):
     assert [s.value for s in sliders] == [5]  # 報告主表用 beam 5
 
 
+def test_recognize_and_compare_wait_in_one_queue(tmp_path):
+    """同時跑會互搶 CPU，並排比較顯示的辨識時間就不準。"""
+    pytest.importorskip("gradio")
+    from src.demo import app
+
+    fns = app.build_app(tmp_path).fns.values()
+    assert [f.concurrency_id for f in fns].count("recognize") == 4  # 手寫、照片 × 辨識、比較
+
+
+def test_main_prepares_sympy_before_the_first_recognition(tmp_path, monkeypatch):
+    pytest.importorskip("gradio")
+    import threading
+
+    from src.demo import app
+
+    asked = threading.Event()
+    monkeypatch.setattr(app, "evaluate_with_timeout", lambda latex: asked.set())
+    monkeypatch.setattr(app.gr.Blocks, "launch", lambda self, **kwargs: None)
+    assert app.main(["--models", str(tmp_path)]) == 0
+    assert asked.wait(5)
+
+
 def test_heatmap_is_reset_and_never_mixes_model_versions(tmp_path, monkeypatch):
     pytest.importorskip("gradio")
     from src.demo import app
