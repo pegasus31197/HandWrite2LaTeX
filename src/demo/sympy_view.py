@@ -2,17 +2,18 @@
 
 CLAUDE.md「Demo」：SymPy 能解析時才顯示計算或化簡結果；解析失敗就不顯示，不報錯。
 解析用 SymPy 的 lark LaTeX parser（需要 ``lark`` 套件）。``simplify`` 可能很慢，
-所以在背景執行緒跑、超過 ``timeout`` 秒就放棄（執行緒會自己跑完，不影響回應）。
+所以在子行程跑、超過 ``timeout`` 秒就結束子行程（``sympy_worker.py``）。不能用執行緒：
+``9^{9^{9}}`` 這種大整數運算不釋放 GIL，背景執行緒算的時候整個書寫板伺服器都會卡住。
 """
 
-import concurrent.futures
 import warnings
 
 from src.data.normalize import normalize, tokenize
+from src.demo.sympy_worker import SympyWorker
 
 __all__ = ["evaluate"]
 
-_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="sympy")
+_worker = SympyWorker("src.demo.sympy_view:_evaluate", warm_up="1+1")
 
 
 def _same(a: str, b: str) -> bool:
@@ -77,7 +78,5 @@ def evaluate(latex: str, timeout: float = 2.0) -> dict[str, str] | None:
     """
     if not latex.strip():
         return None
-    try:
-        return _executor.submit(_evaluate, latex).result(timeout=timeout)
-    except Exception:  # 解析失敗、逾時、SymPy 內部錯誤都一樣：不顯示
-        return None
+    # 解析失敗、逾時、SymPy 內部錯誤都一樣回傳 None：不顯示
+    return _worker.evaluate(latex, timeout)
