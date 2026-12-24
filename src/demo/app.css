@@ -1,0 +1,58 @@
+/* Gradio Demo 的版面與比較表；顏色與書寫板（static/display.html）相同，元件的顏色在 theme.py */
+:root {
+  --hw-bg: #0b0e12; --hw-panel: #10151b; --hw-raised: #161d25; --hw-line: #1f2731;
+  --hw-ink: #f3efe6; --hw-muted: #93a0ae; --hw-accent: #f2b544;
+  color-scheme: dark;
+}
+.gradio-container { max-width: none !important; padding: 0 clamp(16px, 2vw, 40px) 24px !important; }
+.html-container { padding: 0 !important; }
+.hw-top { display: flex; align-items: baseline; gap: 16px; padding: 0; }
+.hw-top h1 { margin: 0; font-size: 24px; font-weight: 700; color: var(--hw-ink); }
+.hw-top p { margin: 0; font-size: 16px; color: var(--hw-muted); }
+
+/* 第一個畫面：左邊手寫與熱力圖上下對照，右邊四個模型的答案 */
+#hw-stage { gap: clamp(16px, 1.6vw, 32px); align-items: stretch; }
+#hw-left { gap: 12px; }
+#hw-left > * { flex: 0 0 auto; }
+#hw-sketch { height: max(300px, 44vh - 56px) !important; }
+#hw-left .hme-heat img { height: max(200px, 38vh - 108px); }
+/* 沒有熱力圖時（還沒辨識、模型 A），說明放在同樣大小的框裡 */
+#hw-left .hme-heat .note:only-child {
+  display: grid; place-items: center; height: max(268px, 38vh - 40px); padding: 0 32px;
+  background: var(--hw-panel); border-radius: 6px; font-size: 17px; text-align: center;
+}
+#hw-compare { font-size: 18px; min-height: 48px; }
+#hw-heat-head { align-items: center; margin-top: 4px; }
+#hw-heat-head h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--hw-ink); }
+
+/* 答案：每個模型一列，公式靠左對齊，直著往下看就能找到不同的符號 */
+.cmp { display: flex; flex-direction: column; min-height: max(560px, 100vh - 112px); }
+.cmp-row {
+  flex: 1 1 0; min-height: 118px; max-height: 260px; display: grid; align-items: center; column-gap: 20px;
+  grid-template-columns: 132px minmax(0, 1fr) auto; padding: 8px 18px;
+  border-bottom: 1px solid var(--hw-line); border-radius: 0;
+}
+.cmp-row:first-child { border-top: 1px solid var(--hw-line); }
+.cmp-row.is-active { background: var(--hw-raised); }
+.cmp-who b { display: block; font-size: 30px; line-height: 1.1; font-weight: 700; color: var(--hw-ink); }
+.cmp-who span { font-size: 14px; color: var(--hw-muted); }
+.cmp-tex { font-size: clamp(34px, 2.7vw, 52px); overflow-x: auto; overflow-y: hidden; padding: 2px 0; color: var(--hw-ink); }
+.is-medium .cmp-tex { font-size: clamp(27px, 2.1vw, 40px); }
+.is-long .cmp-tex { font-size: clamp(19px, 1.45vw, 28px); }
+.cmp-tex .katex { font-size: 1em !important; }
+.cmp-tex .katex-display { margin: 0; text-align: left; }
+.cmp-tex .katex-display > .katex { text-align: left; }
+.cmp-ans code {
+  display: block; margin-top: 6px; padding: 0; border: 0; background: none;
+  font-size: 14px; color: var(--hw-muted); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.cmp-ans mark { color: var(--hw-accent); background: none; font-weight: 700; }
+.cmp-ans del { color: var(--hw-accent); opacity: 0.65; }
+.cmp-meta { text-align: right; font-size: 15px; color: var(--hw-muted); font-variant-numeric: tabular-nums; }
+.cmp .cmp-meta span { color: var(--hw-muted); }
+.cmp-meta em { display: block; font-style: normal; color: var(--hw-accent); }
+.cmp-line { width: 56%; border-bottom: 1px dashed #344050; }
+.cmp .cmp-skip { margin: 0; color: var(--hw-muted); font-size: 15px; }
+.cmp .cmp-sum { margin: 12px 18px 0; min-height: 24px; font-size: 15px; color: var(--hw-muted); }
+.cmp-key { color: var(--hw-accent); }
+@media (max-width: 1100px) { .cmp-row { grid-template-columns: 96px minmax(0, 1fr) auto; } }
