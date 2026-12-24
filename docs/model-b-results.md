@@ -66,9 +66,14 @@ CROHME 2016 共 1,147 筆，2019 共 1,199 筆。現有紀錄只有微調組的�
 
 ## 5. 推論時間
 
-**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：4 執行緒、batch 1、Beam 5、暖機 10 張，再對 986 張逐張計算 `generate()` 耗時，torch 2.11.0。微調組 `b_crohme-pt_ep68_exp79.19.pt` **平均 142.9 ms**（中位數 126.5、P90 243.4、最慢 433.7 ms），達到 <500 ms 的目標。
+**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：4 執行緒、batch 1、Beam 5、暖機 10 張，再對 986 張逐張計算 `generate()` 耗時，torch 2.11.0。兩組都達到 <500 ms 的目標（以平均計），最慢的一筆也在 500 ms 內。
 
-量測指令：`python -m src.train.time_inference --checkpoint b_crohme-pt_ep68_exp79.19.pt --data data/processed`
+| 組別 | 平均 | 中位數 | P90 | 最慢 | <500 ms |
+|---|---:|---:|---:|---:|---|
+| CROHME 基準組（ep163） | 144.8 ms | 129.4 ms | 248.0 ms | 471.7 ms | ✅ |
+| **預訓練＋微調（ep68）** | **142.9 ms** | 126.5 ms | 243.4 ms | 433.7 ms | ✅ |
+
+量測指令（基準組換成 `b_crohme_ep163_exp75.79.pt`）：`python -m src.train.time_inference --checkpoint b_crohme-pt_ep68_exp79.19.pt --data data/processed`
 
 下表是 Colab GPU 的批次平均值，僅供參考，不是規格量測值。由原始評分 JSON 的 `seconds × 1000 ÷ n` 換算，每批最多 32 張，包含資料載入、傳輸與生成。
 

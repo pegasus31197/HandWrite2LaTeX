@@ -105,7 +105,14 @@
 
 ### 4.3 推論時間
 
-**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 986 筆，torch 2.11.0。最終版 ep90 **平均 193.5 ms**（中位數 144.3、P90 318.8、最慢 3,268.8 ms），達到 <500 ms 的目標。量測指令：
+**規格量測（12/24，林玄晉的 i5-10210U 筆電）**：batch 1、beam 5、4 threads、warm-up 10、只計 `generate()`、test 986 筆，torch 2.11.0。兩組都達到 <500 ms 的目標（以平均計）。
+
+| 組別 | 平均 | 中位數 | P90 | 最慢 | <500 ms |
+|---|---:|---:|---:|---:|---|
+| 只用 CROHME（ep131） | 230.7 ms | 160.9 ms | 369.2 ms | 3,250.7 ms | ✅ |
+| **預訓練 + 微調（ep90，最終版）** | **193.5 ms** | 144.3 ms | 318.8 ms | 3,268.8 ms | ✅ |
+
+量測指令（基準組換成 `a_crohme_ep131_exp54.30.pt`）：
 
 ```bash
 python -m src.train.time_inference --checkpoint a_crohme-pt_ep90_exp61.99.pt --data data/processed
