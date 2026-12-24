@@ -200,7 +200,8 @@ def _maps_d(
 
     rows = []
     for start, end in spans:
-        hit = [i for i, (a, b) in enumerate(offsets) if a < end and b > start]
+        # a < b：<unk> 這類沒有文字的 piece 夾在中間時不算
+        hit = [i for i, (a, b) in enumerate(offsets) if a < b and a < end and b > start]
         rows.append(pieces[hit].mean(0) if hit else torch.zeros(grid * grid))
     return AttentionMaps(torch.stack(rows).reshape(-1, grid, grid), extent, replayed=not aligned)
 
