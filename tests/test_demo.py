@@ -368,6 +368,10 @@ def test_heatmap_is_reset_and_never_mixes_model_versions(tmp_path, monkeypatch):
     note = json.loads(values[heat.outputs[0]._id])  # 新結果出現時，舊熱力圖要先清掉
     assert note["items"] == [] and "計算" in note["note"]
 
+    # 上一張還在算時又辨識一次：預設的 "once" 會略過新的這次，永久停在舊熱力圖
+    heat_fns = [f for f in fns if f.name == "show_heatmap"]
+    assert [f.trigger_mode for f in heat_fns] == ["always_last"] * 2
+
     last = values[heat.inputs[0]._id]
     assert heat.fn(last) == [b"v1", ["x", "+", "1"]]
     path.write_bytes(b"v2")  # 檔案被換掉：不能用新權重解釋舊答案
@@ -375,3 +379,21 @@ def test_heatmap_is_reset_and_never_mixes_model_versions(tmp_path, monkeypatch):
     assert "重新辨識" in json.loads(heat.fn(last))["note"]
     path.unlink()
     assert "重新辨識" in json.loads(heat.fn(last))["note"]
+
+
+def test_heatmap_reports_why_the_model_cannot_be_reloaded(tmp_path, monkeypatch):
+    pytest.importorskip("gradio")
+    from src.demo import app
+
+    path = tmp_path / "d_crohme_ep1_exp1.00.pt"
+    path.write_bytes(b"v1")
+    show = next(f.fn for f in app.build_app(tmp_path).fns.values() if f.name == "show_heatmap")
+    last = (path, path.stat().st_mtime_ns, False, None, ["x"])
+    for error in (OSError("連不到 Hugging Face"), RuntimeError("權重對不上")):
+
+        def fail(self, p, *, int8=False, error=error):
+            raise error
+
+        monkeypatch.setattr(app.ModelStore, "get", fail)
+        note = json.loads(show(last))["note"]
+        assert str(error) in note and "重新辨識" not in note

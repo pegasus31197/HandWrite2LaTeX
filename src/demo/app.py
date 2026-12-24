@@ -25,7 +25,7 @@ from PIL import Image
 
 from src.data.normalize import normalize, tokenize
 from src.data.preprocess import image_from_raster
-from src.demo.heatmap import heatmap_note, heatmap_value
+from src.demo.heatmap import heatmap_error, heatmap_note, heatmap_value
 from src.demo.models import REPO_ROOT, ModelStore, model_index, recognize
 from src.demo.palette import LABELS, build_palette
 from src.demo.sympy_eval import evaluate
@@ -113,12 +113,12 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
     def show_heatmap(last: tuple[Path, int, bool, Image.Image, list[str]]) -> str:
         """辨識結果先顯示，再算熱力圖；要多跑一次 encoder 與 decoder，不計入辨識時間。"""
         path, version, int8, img, tokens = last
-        try:
-            if path.stat().st_mtime_ns != version:
-                raise FileNotFoundError(path)
-            model = store.get(path, int8=int8)
-        except OSError:  # 不能用新權重解釋舊答案
+        if not path.exists() or path.stat().st_mtime_ns != version:  # 不能用新權重解釋舊答案
             return heatmap_note("模型檔已被更換或移除，請重新辨識。")
+        try:
+            model = store.get(path, int8=int8)
+        except Exception as exc:  # 例如模型已被擠出快取、重新載入時連不到 Hugging Face
+            return heatmap_error(exc)
         return heatmap_value(model, img, tokens)
 
     def on_edit(value: str) -> tuple[str, str, str]:
@@ -212,7 +212,8 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         )
         editor.change(on_edit, editor, [latex, rendered, calc])
         for done in (by_sketch, by_photo):
-            done.success(show_heatmap, last, heat)
+            # 預設的 "once" 會略過「上一張還在算」時的新觸發，畫面就停在上一筆的熱力圖
+            done.success(show_heatmap, last, heat, trigger_mode="always_last")
         latex.submit(on_latex, latex, [editor, latex, rendered, calc])
         rescan.click(refresh, [folder, model], [model, status])
         folder.submit(refresh, [folder, model], [model, status])

@@ -101,12 +101,31 @@ def test_model_d_maps(mode, extent, img):
     torch.testing.assert_close(maps.weights.sum((1, 2)), torch.ones(len(TOKENS)))
 
 
-def test_model_d_averages_the_pieces_of_a_token(img):
-    """``\\frac`` 在字元級 tokenizer 是 5 個 piece；前面的 token 不受後面的內容影響。"""
+def test_model_d_matches_the_attention_of_its_training_input(img):
+    """用訓練時的 ``tgt_in`` 算參考值；字元級 tokenizer 的 ``\\frac`` 是 5 個 piece，要取平均。"""
     model = tiny_d()
-    long = attention_maps(model, img, TOKENS)
-    short = attention_maps(model, img, tokenize(r"\frac { x } { 2 }"))
-    torch.testing.assert_close(long.weights[:7], short.weights)
+    from src.models.model_d import collate_d
+
+    x = model.transform(img)
+    latex = r"\frac{x}{2}+y"
+    batch = collate_d([{"id": "", "latex": latex, "img": x}], model.tokenizer)
+    with torch.no_grad():
+        out = model.model(
+            encoder_outputs=(model.model.encoder(pixel_values=batch["img"]).last_hidden_state,),
+            decoder_input_ids=batch["tgt_in"],
+            output_attentions=True,
+        )
+    pieces = out.cross_attentions[-1][0].mean(0)[:, 1:]  # 去掉 [CLS]
+    pieces = pieces / pieces.sum(1, keepdim=True)
+    assert pieces.shape == (len(latex) + 1, 16)  # 每個字元一個 piece，最後是 </s>
+    expected = torch.cat([pieces[:5].mean(0, keepdim=True), pieces[5:-1]]).reshape(-1, 4, 4)
+    torch.testing.assert_close(attention_maps(model, img, TOKENS).weights, expected)
+
+
+def test_model_d_rejects_tokens_in_another_order(img):
+    """normalize 會把 ``_`` 排到 ``^`` 前面：數量相同但順序不同，不能靜靜地對錯符號。"""
+    with pytest.raises(ValueError):
+        attention_maps(tiny_d(), img, tokenize("x^{2}_{i}"))
 
 
 def test_model_d_offsets_with_sentencepiece_style_tokenizer(img):

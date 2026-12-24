@@ -1,4 +1,7 @@
-.hme-heat { font-family: var(--font); display: flex; flex-direction: column; gap: 8px; }
+/* min-height：先留好位置，熱力圖出現時不會把下面的符號方塊往下推 */
+.hme-heat {
+  font-family: var(--font); display: flex; flex-direction: column; gap: 8px; min-height: 324px;
+}
 .hme-heat .syms { display: flex; flex-wrap: wrap; gap: 4px; }
 .hme-heat .sym {
   min-width: 30px; height: 32px; padding: 0 8px; border-radius: 5px; cursor: pointer;

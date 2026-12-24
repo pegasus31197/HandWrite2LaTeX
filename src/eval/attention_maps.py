@@ -131,9 +131,9 @@ def _maps_d(model, img: Image.Image, tokens: Sequence[str]) -> AttentionMaps:
     # TrOCR 的 token（sentencepiece）和 LaTeX token 切法不同：用字元位置對應，
     # 一個 LaTeX token 由多個 piece 組成時取平均。
     text = normalize(" ".join(tokens))  # 與訓練標註相同的寫法
-    spans = token_spans(text, tokenize(text))
-    if len(spans) != len(tokens):
+    if tokenize(text) != list(tokens):
         raise ValueError("tokens 不是 normalize 過的結果")
+    spans = token_spans(text, tokens)
     enc = model.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
     param = next(model.parameters(), None)  # int8 模型的 Linear 權重不算 parameter
     device = param.device if param is not None else torch.device("cpu")
