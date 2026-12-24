@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 from src.data.dataset import collate, image_to_tensor  # noqa: E402
 from src.data.normalize import tokenize  # noqa: E402
 from src.data.vocab import Vocab  # noqa: E402
-from src.demo.heatmap import NO_ATTENTION, NO_SYMBOLS, heatmap_value  # noqa: E402
+from src.demo.heatmap import NO_ATTENTION, NO_SYMBOLS, REPLAYED, heatmap_value  # noqa: E402
 from src.eval.attention_maps import (  # noqa: E402
     AttentionMaps,
     attention_maps,
@@ -90,7 +90,8 @@ def test_model_c_matches_the_attention_used_by_decode(img):
 def test_model_a_has_no_attention(img):
     model = small("a")
     assert attention_maps(model, img, TOKENS) is None
-    assert json.loads(heatmap_value(model, img, TOKENS)) == {"note": NO_ATTENTION, "items": []}
+    v = json.loads(heatmap_value(model, img, TOKENS, seq=3))
+    assert v == {"note": NO_ATTENTION, "items": [], "seq": 3}
 
 
 @pytest.mark.parametrize("mode, extent", [("resize", (0, 0, 150, 50)), ("pad", (0, -50, 150, 100))])
@@ -101,14 +102,11 @@ def test_model_d_maps(mode, extent, img):
     torch.testing.assert_close(maps.weights.sum((1, 2)), torch.ones(len(TOKENS)))
 
 
-def test_model_d_matches_the_attention_of_its_training_input(img):
-    """用訓練時的 ``tgt_in`` 算參考值；字元級 tokenizer 的 ``\\frac`` 是 5 個 piece，要取平均。"""
-    model = tiny_d()
+def d_pieces(model, img, text: str):
+    """用訓練時的 ``tgt_in`` 直接算每個 piece 的 attention；測試用 tokenizer 一個字元一個 piece。"""
     from src.models.model_d import collate_d
 
-    x = model.transform(img)
-    latex = r"\frac{x}{2}+y"
-    batch = collate_d([{"id": "", "latex": latex, "img": x}], model.tokenizer)
+    batch = collate_d([{"id": "", "latex": text, "img": model.transform(img)}], model.tokenizer)
     with torch.no_grad():
         out = model.model(
             encoder_outputs=(model.model.encoder(pixel_values=batch["img"]).last_hidden_state,),
@@ -117,9 +115,48 @@ def test_model_d_matches_the_attention_of_its_training_input(img):
         )
     pieces = out.cross_attentions[-1][0].mean(0)[:, 1:]  # 去掉 [CLS]
     pieces = pieces / pieces.sum(1, keepdim=True)
-    assert pieces.shape == (len(latex) + 1, 16)  # 每個字元一個 piece，最後是 </s>
-    expected = torch.cat([pieces[:5].mean(0, keepdim=True), pieces[5:-1]]).reshape(-1, 4, 4)
-    torch.testing.assert_close(attention_maps(model, img, TOKENS).weights, expected)
+    assert pieces.shape == (len(text) + 1, 16)  # 最後一個是 </s>
+    return pieces[:-1].reshape(-1, 4, 4)
+
+
+def d_ids(model, text: str) -> list[int]:
+    return model.tokenizer(text, add_special_tokens=False)["input_ids"]
+
+
+def test_model_d_matches_the_attention_of_its_training_input(img):
+    model = tiny_d()
+    latex = r"\frac{x}{2}+y"
+    pieces = d_pieces(model, img, latex)
+    expected = torch.cat([pieces[:5].mean(0, keepdim=True), pieces[5:]])  # \frac 是 5 個 piece
+    replayed = attention_maps(model, img, TOKENS)
+    exact = attention_maps(model, img, TOKENS, d_ids(model, latex))
+    assert replayed.replayed and not exact.replayed
+    torch.testing.assert_close(replayed.weights, expected)
+    torch.testing.assert_close(exact.weights, expected)
+
+
+def test_model_d_uses_the_generated_ids_when_normalize_adds_braces(img):
+    """模型生成 ``x^2+y``、畫面顯示 ``x^{2}+y``：要用原始序列，補上的括號沒有熱力圖。"""
+    model = tiny_d()
+    tokens = tokenize("x^{2}+y")
+    maps = attention_maps(model, img, tokens, d_ids(model, "x^2+y"))
+    assert not maps.replayed
+    shown = [i for i, t in enumerate(tokens) if t not in "{}"]
+    torch.testing.assert_close(maps.weights[shown], d_pieces(model, img, "x^2+y"))
+    assert maps.weights[[2, 4]].count_nonzero() == 0
+    note = json.loads(heatmap_value(model, img, tokens, d_ids(model, "x^2+y")))["note"]
+    assert REPLAYED not in note
+
+
+def test_model_d_says_so_when_the_answer_cannot_be_aligned(img):
+    """``x^2_i`` 正規化後上下標對調，對不回原始序列：改用答案重播，並在畫面註明。"""
+    model = tiny_d()
+    tokens = tokenize("x_{i}^{2}")
+    maps = attention_maps(model, img, tokens, d_ids(model, "x^2_i"))
+    assert maps.replayed
+    torch.testing.assert_close(maps.weights, d_pieces(model, img, "x_{i}^{2}"))
+    note = json.loads(heatmap_value(model, img, tokens, d_ids(model, "x^2_i")))["note"]
+    assert REPLAYED in note
 
 
 def test_model_d_rejects_tokens_in_another_order(img):
@@ -131,13 +168,13 @@ def test_model_d_rejects_tokens_in_another_order(img):
 def test_model_d_offsets_with_sentencepiece_style_tokenizer(img):
     """真正的 TrOCR tokenizer 會加 ``▁``，一個 piece 可能橫跨多個 LaTeX token。"""
     model = tiny_d()
-    from tokenizers import Tokenizer, models, pre_tokenizers
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers
     from transformers import PreTrainedTokenizerFast
 
     pieces = ["▁\\", "alpha", "▁x", "^{", "2}", "▁", "x", "2", "+", "▁<", "^", "{", "}"]
     vocab = [("<s>", 0.0), ("<pad>", 0.0), ("</s>", 0.0), ("<unk>", 0.0)]
     tok = Tokenizer(models.Unigram(vocab + [(p, -1.0) for p in pieces], unk_id=3))
-    tok.pre_tokenizer = pre_tokenizers.Metaspace()
+    tok.pre_tokenizer, tok.decoder = pre_tokenizers.Metaspace(), decoders.Metaspace()
     model.tokenizer = PreTrainedTokenizerFast(tokenizer_object=tok, unk_token="<unk>")
     tokens = tokenize(r"\alpha x ^ { 2 } + x")
     enc = model.tokenizer(r"\alpha x^{2}+x", return_offsets_mapping=True)
@@ -148,6 +185,10 @@ def test_model_d_offsets_with_sentencepiece_style_tokenizer(img):
     torch.testing.assert_close(w[2], w[3])  # ^ 和 { 來自同一個 piece
     torch.testing.assert_close(w[4], w[5])  # 2 和 }
     assert not torch.allclose(w[3], w[4])
+    ids = enc["input_ids"]  # 由 id 還原的 piece 位置要和 tokenizer 的 offset 一致
+    exact = attention_maps(model, img, tokens, ids)
+    assert not exact.replayed
+    torch.testing.assert_close(exact.weights, w)
 
 
 @pytest.mark.parametrize("make", [lambda: small("b"), lambda: small("c"), tiny_d])
@@ -155,7 +196,8 @@ def test_empty_prediction(make, img):
     model = make()
     assert len(attention_maps(model, img, []).weights) == 0
     for tokens in ([], ["{", "}"]):
-        assert json.loads(heatmap_value(model, img, tokens)) == {"note": NO_SYMBOLS, "items": []}
+        v = json.loads(heatmap_value(model, img, tokens))
+        assert v["note"] == NO_SYMBOLS and v["items"] == []
 
 
 def test_token_spans():

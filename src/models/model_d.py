@@ -201,7 +201,12 @@ class TrOCRRecognizer(Recognizer):
     def generate(
         self, img: Tensor, img_mask: Tensor, beam_size: int = 5, max_len: int = 200
     ) -> list[str]:
-        out = self.model.generate(
+        return self.decode(self.generate_ids(img, beam_size, max_len))
+
+    @torch.no_grad()
+    def generate_ids(self, img: Tensor, beam_size: int = 5, max_len: int = 200) -> Tensor:
+        """``generate`` 解碼前的 TrOCR id（以 ``DECODER_START_ID`` 開頭）；Demo 的熱力圖要用。"""
+        return self.model.generate(
             pixel_values=img,
             num_beams=beam_size,
             max_new_tokens=max_len,
@@ -210,5 +215,7 @@ class TrOCRRecognizer(Recognizer):
             eos_token_id=TROCR_EOS_ID,
             pad_token_id=TROCR_PAD_ID,
         )
-        texts = self.tokenizer.batch_decode(out, skip_special_tokens=True)
+
+    def decode(self, ids: Tensor) -> list[str]:
+        texts = self.tokenizer.batch_decode(ids, skip_special_tokens=True)
         return [" ".join(tokenize(normalize(t))) for t in texts]

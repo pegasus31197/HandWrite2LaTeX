@@ -1,8 +1,9 @@
 """模型 B、C、D 的 attention 熱力圖：輸出每個 token 時，模型在看影像的哪裡。
 
-``attention_maps(model, img, tokens)`` 沿著已經辨識好的 ``tokens`` 重走一次 decoder
+``attention_maps(model, img, tokens, ids)`` 沿著已經辨識好的答案重走一次 decoder
 （teacher forcing），取出 decoder → 影像的 attention。所以不論答案來自 greedy 或
 beam search，熱力圖都和畫面上的答案一致；不需要重新訓練，也不影響 ``generate`` 的時間。
+模型 D 的答案是正規化過的，要另外給原始輸出 ``ids`` 才能重現模型當時讀到的前綴。
 
 - B（GRU + attention）：每一步本來就只有一張 attention。
 - C（Transformer decoder）、D（TrOCR）：有多層、多個 head，取**最後一層、所有 head 的平均**。
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import accumulate
 
 import numpy as np
 import torch
@@ -26,7 +28,7 @@ from src.data.dataset import collate, image_to_tensor
 from src.data.normalize import normalize, tokenize
 from src.data.vocab import SOS_ID
 
-__all__ = ["AttentionMaps", "attention_maps", "overlay", "token_spans"]
+__all__ = ["AttentionMaps", "attention_maps", "has_attention", "overlay", "token_spans"]
 
 GLOW = np.array([255.0, 120.0, 0.0])  # 注意力最高處的底色（橘）
 DIM_INK = 0.45  # 沒被注意到的筆跡亮度；被注意到的筆跡是全白
@@ -36,28 +38,38 @@ DIM_INK = 0.45  # 沒被注意到的筆跡亮度；被注意到的筆跡是全�
 class AttentionMaps:
     weights: Tensor  # (T, h, w)，第 t 張對應第 t 個 token，每張總和為 1
     extent: tuple[int, int, int, int]  # h × w 格子涵蓋的影像範圍 (x0, y0, x1, y1)，單位 px
+    replayed: bool = False  # True = 沒有（或對不上）模型 D 的原始輸出，改用正規化後的答案重算
 
 
-@torch.no_grad()
-def attention_maps(
-    model: torch.nn.Module, img: Image.Image, tokens: Sequence[str]
-) -> AttentionMaps | None:
-    """``img`` 是前處理後的影像（黑底白字）；模型沒有 attention 時回傳 None。
-
-    和 ``generate`` 一樣，呼叫前請先 ``model.eval()``。
-    """
+def has_attention(model: torch.nn.Module) -> bool:
+    """模型 B、C、D 有 decoder → 影像的 attention；A 沒有。"""
     from src.models.model_b import AttentionGRURecognizer
     from src.models.model_c import TransformerRecognizer
     from src.models.model_d import TrOCRRecognizer
 
-    if isinstance(model, AttentionGRURecognizer):
-        weights_of = _weights_b
-    elif isinstance(model, TransformerRecognizer):
-        weights_of = _weights_c
-    elif isinstance(model, TrOCRRecognizer):
-        return _maps_d(model, img, tokens)
-    else:
+    return isinstance(model, (AttentionGRURecognizer, TransformerRecognizer, TrOCRRecognizer))
+
+
+@torch.no_grad()
+def attention_maps(
+    model: torch.nn.Module,
+    img: Image.Image,
+    tokens: Sequence[str],
+    ids: Sequence[int] | None = None,
+) -> AttentionMaps | None:
+    """``img`` 是前處理後的影像（黑底白字）；模型沒有 attention 時回傳 None。
+
+    ``ids``：模型 D 正規化前輸出的 TrOCR id（不含起始與結尾），其他模型不需要。
+    和 ``generate`` 一樣，呼叫前請先 ``model.eval()``。
+    """
+    from src.models.model_b import AttentionGRURecognizer
+    from src.models.model_d import TrOCRRecognizer
+
+    if not has_attention(model):
         return None
+    if isinstance(model, TrOCRRecognizer):
+        return _maps_d(model, img, tokens, ids)
+    weights_of = _weights_b if isinstance(model, AttentionGRURecognizer) else _weights_c
 
     device = next(model.parameters()).device
     batch = collate([{"id": "", "latex": "", "img": image_to_tensor(img)}])
@@ -114,7 +126,37 @@ def token_spans(text: str, tokens: Sequence[str]) -> list[tuple[int, int]]:
     return spans
 
 
-def _maps_d(model, img: Image.Image, tokens: Sequence[str]) -> AttentionMaps:
+def _align(tokenizer, ids: Sequence[int], tokens: Sequence[str]) -> tuple[list, list] | None:
+    """原始輸出 ``ids`` 的每個 piece、畫面上的每個 token 在原始文字裡的範圍（空白不計）。
+
+    normalize 只補上或拿掉大括號時對得上，補上的括號範圍是空的；順序或寫法有改就回傳 None。
+    """
+
+    def spans(parts: Sequence[str]) -> list[tuple[int, int]]:
+        ends = list(accumulate(len("".join(p.split())) for p in parts))
+        return list(zip([0, *ends], ends, strict=False))
+
+    def solid(seq: Sequence[str]) -> list[int]:
+        return [i for i, t in enumerate(seq) if t not in ("{", "}")]
+
+    raw = tokenize(tokenizer.decode(ids, skip_special_tokens=True))
+    pieces = [tokenizer.decode([i], skip_special_tokens=True) for i in ids]
+    if "".join("".join(pieces).split()) != "".join("".join(raw).split()):
+        return None
+    if raw == list(tokens):
+        return spans(pieces), spans(raw)
+    if [raw[i] for i in solid(raw)] != [tokens[i] for i in solid(tokens)]:
+        return None
+    found = [(0, 0)] * len(tokens)
+    raw_spans = spans(raw)
+    for i, j in zip(solid(tokens), solid(raw), strict=True):
+        found[i] = raw_spans[j]
+    return spans(pieces), found
+
+
+def _maps_d(
+    model, img: Image.Image, tokens: Sequence[str], ids: Sequence[int] | None
+) -> AttentionMaps:
     from src.models.model_d import DECODER_START_ID, to_pixels
 
     enc_cfg = model.model.config.encoder
@@ -130,19 +172,27 @@ def _maps_d(model, img: Image.Image, tokens: Sequence[str]) -> AttentionMaps:
 
     # TrOCR 的 token（sentencepiece）和 LaTeX token 切法不同：用字元位置對應，
     # 一個 LaTeX token 由多個 piece 組成時取平均。
-    text = normalize(" ".join(tokens))  # 與訓練標註相同的寫法
-    if tokenize(text) != list(tokens):
-        raise ValueError("tokens 不是 normalize 過的結果")
-    spans = token_spans(text, tokens)
-    enc = model.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+    aligned = _align(model.tokenizer, ids, tokens) if ids else None
+    if aligned:
+        offsets, spans = aligned
+    else:
+        text = normalize(" ".join(tokens))  # 與訓練標註相同的寫法
+        if tokenize(text) != list(tokens):
+            raise ValueError("tokens 不是 normalize 過的結果")
+        spans = token_spans(text, tokens)
+        enc = model.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+        ids, offsets = enc["input_ids"], enc["offset_mapping"]
     param = next(model.parameters(), None)  # int8 模型的 Linear 權重不算 parameter
     device = param.device if param is not None else torch.device("cpu")
     pixels = to_pixels(img, model.image_mode, model.image_size).unsqueeze(0).to(device)
-    ids = torch.tensor([[DECODER_START_ID, *enc["input_ids"][:-1]]], device=device)
+    prefix = torch.tensor([[DECODER_START_ID, *ids[:-1]]], device=device)
     # encoder 分開跑：只有 decoder 需要輸出 attention
     encoded = model.model.encoder(pixel_values=pixels).last_hidden_state
     out = model.model(
-        encoder_outputs=(encoded,), decoder_input_ids=ids, output_attentions=True, use_cache=False
+        encoder_outputs=(encoded,),
+        decoder_input_ids=prefix,
+        output_attentions=True,
+        use_cache=False,
     )
     pieces = out.cross_attentions[-1][0].float().mean(0).cpu()  # (P, 特殊 token + grid²)
     pieces = pieces[:, -grid * grid :]  # 去掉 encoder 開頭的 [CLS]（DeiT 另有 distillation token）
@@ -150,9 +200,9 @@ def _maps_d(model, img: Image.Image, tokens: Sequence[str]) -> AttentionMaps:
 
     rows = []
     for start, end in spans:
-        hit = [i for i, (a, b) in enumerate(enc["offset_mapping"]) if a < end and b > start]
+        hit = [i for i, (a, b) in enumerate(offsets) if a < end and b > start]
         rows.append(pieces[hit].mean(0) if hit else torch.zeros(grid * grid))
-    return AttentionMaps(torch.stack(rows).reshape(-1, grid, grid), extent)
+    return AttentionMaps(torch.stack(rows).reshape(-1, grid, grid), extent, replayed=not aligned)
 
 
 def overlay(img: Image.Image, maps: AttentionMaps, index: int) -> Image.Image:

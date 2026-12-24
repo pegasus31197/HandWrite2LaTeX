@@ -288,6 +288,10 @@ def test_recognize_with_tiny_models():
     d = tiny_model().eval()
     pred = recognize(d, img, beam_size=1, max_len=8)
     assert pred == " ".join(tokenize(normalize(pred)))
+    for beam in (1, 5):  # 熱力圖要用獲選序列的原始 id（不含起始與結尾）
+        pred, ids = recognize(d, img, beam_size=beam, max_len=8, return_ids=True)
+        raw = d.tokenizer.decode(ids)
+        assert pred == " ".join(tokenize(normalize(raw))) and 2 not in ids
 
     class FakeAC(torch.nn.Module):  # A–C 的介面：generate(img, img_mask)
         def __init__(self):
@@ -301,6 +305,7 @@ def test_recognize_with_tiny_models():
 
     m = FakeAC()
     assert recognize(m, img) == "x ^ { 2 }"
+    assert recognize(m, img, return_ids=True) == ("x ^ { 2 }", None)
     (b, c, h, w), (mb, mh, mw), peak = m.seen
     assert (b, c) == (1, 1) and h % 16 == 0 and w % 16 == 0 and (mh, mw) == (h, w)
     assert peak == pytest.approx(1.0)  # [0, 1]、白字
@@ -356,12 +361,13 @@ def test_heatmap_is_reset_and_never_mixes_model_versions(tmp_path, monkeypatch):
     path = tmp_path / "c_crohme_ep1_exp1.00.pt"
     path.write_bytes(b"v1")
     monkeypatch.setattr(app.ModelStore, "get", lambda self, p, *, int8=False: p.read_bytes())
-    monkeypatch.setattr(app, "recognize", lambda model, img, beam_size: "x + 1")
-    monkeypatch.setattr(app, "heatmap_value", lambda model, img, tokens: [model, tokens])
+    monkeypatch.setattr(app, "recognize", lambda *a, **k: ("x + 1", [7, 8]))
+    monkeypatch.setattr(app, "heatmap_value", lambda model, img, *rest: [model, *rest])
+    monkeypatch.setattr(app, "has_attention", lambda model: True, raising=False)
     demo = app.build_app(tmp_path)
     fns = list(demo.fns.values())
     heat = next(f for f in fns if f.name == "show_heatmap")
-    run = next(f for f in fns if len(f.outputs) > 6)
+    run, run_photo = (f for f in fns if len(f.outputs) > 6)
 
     result = run.fn(white_paper(), ".", path.name, 5, False)
     values = dict(zip([o._id for o in run.outputs], result, strict=True))
@@ -373,12 +379,41 @@ def test_heatmap_is_reset_and_never_mixes_model_versions(tmp_path, monkeypatch):
     assert [f.trigger_mode for f in heat_fns] == ["always_last"] * 2
 
     last = values[heat.inputs[0]._id]
-    assert heat.fn(last) == [b"v1", ["x", "+", "1"]]
-    path.write_bytes(b"v2")  # 檔案被換掉：不能用新權重解釋舊答案
-    os.utime(path, (time.time() + 5, time.time() + 5))
-    assert "重新辨識" in json.loads(heat.fn(last))["note"]
+    assert heat.fn(last) == [b"v1", ["x", "+", "1"], [7, 8], note["seq"]]
+    # 手寫與照片共用遞增的序號，前端才能丟掉晚到的舊圖
+    photo = run_photo.fn(white_paper(), ".", path.name, 5, False)
+    assert json.loads(photo[-1])["seq"] > note["seq"]
+
+    mtime = path.stat().st_mtime_ns
+    path.write_bytes(b"version-2")  # 檔案被換掉（連修改時間都一樣）：不能用新權重解釋舊答案
+    os.utime(path, ns=(mtime, mtime))
+    v = json.loads(heat.fn(last))
+    assert "重新辨識" in v["note"] and v["seq"] == note["seq"]
     path.unlink()
     assert "重新辨識" in json.loads(heat.fn(last))["note"]
+
+    def vanished(path):  # 檔案剛好在檢查的途中被刪掉
+        raise FileNotFoundError(path)
+
+    path.write_bytes(b"v1")
+    monkeypatch.setattr(app.ModelStore, "version", staticmethod(vanished))
+    assert "重新辨識" in json.loads(heat.fn(last))["note"]
+
+
+def test_model_without_attention_never_says_it_is_computing(tmp_path, monkeypatch):
+    pytest.importorskip("gradio")
+    from src.data.vocab import Vocab
+    from src.demo import app
+    from src.models.model_a import GRURecognizer
+
+    path = tmp_path / "a_crohme_ep1_exp1.00.pt"
+    path.write_bytes(b"v1")
+    model = GRURecognizer(Vocab.from_file(REPO / "vocab.txt"))
+    monkeypatch.setattr(app.ModelStore, "get", lambda self, p, *, int8=False: model)
+    monkeypatch.setattr(app, "recognize", lambda *a, **k: ("x + 1", None))
+    run = next(f for f in app.build_app(tmp_path).fns.values() if len(f.outputs) > 6)
+    note = json.loads(run.fn(white_paper(), ".", path.name, 5, False)[-1])["note"]
+    assert note == app.NO_ATTENTION
 
 
 def test_heatmap_reports_why_the_model_cannot_be_reloaded(tmp_path, monkeypatch):
@@ -388,7 +423,8 @@ def test_heatmap_reports_why_the_model_cannot_be_reloaded(tmp_path, monkeypatch)
     path = tmp_path / "d_crohme_ep1_exp1.00.pt"
     path.write_bytes(b"v1")
     show = next(f.fn for f in app.build_app(tmp_path).fns.values() if f.name == "show_heatmap")
-    last = (path, path.stat().st_mtime_ns, False, None, ["x"])
+    version = app.ModelStore.version(path)
+    last = app.Recognition(path, version, False, None, ["x"], None, 1)
     for error in (OSError("連不到 Hugging Face"), RuntimeError("權重對不上")):
 
         def fail(self, p, *, int8=False, error=error):

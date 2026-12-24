@@ -14,25 +14,39 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import gradio as gr
 from PIL import Image
 
 from src.data.normalize import normalize, tokenize
 from src.data.preprocess import image_from_raster
-from src.demo.heatmap import heatmap_error, heatmap_note, heatmap_value
+from src.demo.heatmap import NO_ATTENTION, heatmap_error, heatmap_note, heatmap_value
 from src.demo.models import REPO_ROOT, ModelStore, model_index, recognize
 from src.demo.palette import LABELS, build_palette
 from src.demo.sympy_eval import evaluate
+from src.eval.attention_maps import has_attention
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODELS = REPO_ROOT / "demo_models"
 KATEX = [{"left": "$$", "right": "$$", "display": True}]
+
+
+class Recognition(NamedTuple):
+    """一次辨識的內容，給熱力圖用。"""
+
+    path: Path
+    version: tuple[int, int]  # ModelStore.version：權重檔被換掉就不能再解釋這個答案
+    int8: bool
+    img: Image.Image
+    tokens: list[str]
+    ids: list[int] | None  # 模型 D 正規化前的輸出
+    seq: int  # 越晚完成的辨識越大，前端用來丟掉晚到的舊熱力圖
 
 
 def editor_value(tokens: list[str], origin: str) -> str:
@@ -62,6 +76,8 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
     editor_css = (HERE / "editor.css").read_text(encoding="utf-8")
     heat_js = (HERE / "heatmap.js").read_text(encoding="utf-8")
     heat_css = (HERE / "heatmap.css").read_text(encoding="utf-8")
+    # 從目前時間（毫秒）開始：伺服器重開後，還開著的網頁也不會把新結果當成舊的
+    sequence = itertools.count(int(time.time() * 1000))
 
     def choices(folder: str) -> list[tuple[str, str]]:
         return [(entry.label, key) for key, entry in model_index(root, folder).items()]
@@ -94,11 +110,11 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         entry = model_index(root, folder).get(model_key) if model_key else None
         if entry is None:
             raise gr.Error("請重新掃描並選擇清單內的模型。")
-        version = entry.path.stat().st_mtime_ns
+        version = store.version(entry.path)
         t0 = time.perf_counter()
         model = store.get(entry.path, int8=int8)
         t1 = time.perf_counter()
-        pred = recognize(model, img, beam_size=int(beam))
+        pred, ids = recognize(model, img, beam_size=int(beam), return_ids=True)
         t2 = time.perf_counter()
         tokens = tokenize(pred)
         latex, rendered, calc = show_results(tokens)
@@ -106,20 +122,24 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         info = f"{load}辨識 {1000 * (t2 - t1):.0f} ms（{store.device}，beam {int(beam)}" + (
             "，int8）" if int8 else "）"
         )
-        last = (entry.path, version, int8, img, tokens)  # 給 show_heatmap 用
-        waiting = heatmap_note("計算熱力圖中…")  # 先清掉上一筆的熱力圖
+        last = Recognition(entry.path, version, int8, img, tokens, ids, next(sequence))
+        # 先清掉上一筆的熱力圖
+        waiting = heatmap_note("計算熱力圖中…" if has_attention(model) else NO_ATTENTION, last.seq)
         return editor_value(tokens, "model"), img, latex, rendered, calc, info, last, waiting
 
-    def show_heatmap(last: tuple[Path, int, bool, Image.Image, list[str]]) -> str:
+    def show_heatmap(last: Recognition) -> str:
         """辨識結果先顯示，再算熱力圖；要多跑一次 encoder 與 decoder，不計入辨識時間。"""
-        path, version, int8, img, tokens = last
-        if not path.exists() or path.stat().st_mtime_ns != version:  # 不能用新權重解釋舊答案
-            return heatmap_note("模型檔已被更換或移除，請重新辨識。")
         try:
-            model = store.get(path, int8=int8)
+            changed = store.version(last.path) != last.version
+        except OSError:  # 檔案不在了
+            changed = True
+        if changed:
+            return heatmap_note("模型檔已被更換或移除，請重新辨識。", last.seq)
+        try:
+            model = store.get(last.path, int8=last.int8)
         except Exception as exc:  # 例如模型已被擠出快取、重新載入時連不到 Hugging Face
-            return heatmap_error(exc)
-        return heatmap_value(model, img, tokens)
+            return heatmap_error(exc, last.seq)
+        return heatmap_value(model, last.img, last.tokens, last.ids, last.seq)
 
     def on_edit(value: str) -> tuple[str, str, str]:
         try:
@@ -204,11 +224,13 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
             lambda im, f, m, b, q: run(im, f, m, b, q, photo=False),
             [sketch, folder, model, beam, int8],
             outputs,
+            concurrency_id="recognize",  # 手寫與照片排同一個隊伍：先按的先完成，畫面留下最後按的
         )
         by_photo = go_photo.click(
             lambda im, f, m, b, q: run(im, f, m, b, q, photo=True),
             [photo, folder, model, beam, int8],
             outputs,
+            concurrency_id="recognize",
         )
         editor.change(on_edit, editor, [latex, rendered, calc])
         for done in (by_sketch, by_photo):
