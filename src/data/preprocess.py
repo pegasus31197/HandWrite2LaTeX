@@ -100,6 +100,7 @@ def to_batch(image: Image.Image) -> tuple["Tensor", "Tensor"]:
 # ---------------- 點陣影像（Sketchpad、照片） ----------------
 # 筆畫粗細（px）超出這個範圍才調整；訓練時增強範圍是 2–4 px
 STROKE_RANGE = (2.0, 4.5)
+TRAIN_STROKE = 3.0  # 訓練影像（未增強）的筆畫寬
 
 
 def to_gray(img: Image.Image | np.ndarray) -> Image.Image:
@@ -207,6 +208,15 @@ def image_from_raster(img: Image.Image | np.ndarray, *, photo: bool | None = Non
     max_w, max_h = MAX_WIDTH - 2 * PADDING, MAX_HEIGHT - 2 * PADDING
     scale = min(TARGET_HEIGHT / h, max_h / h, max_w / w)
     new_w, new_h = max(1, round(w * scale)), max(1, round(h * scale))
+    # 高度只有筆畫粗細的輸入（單一減號、點）：訓練時是高度 0 的筆跡（只受寬度限制）或單點
+    # （不縮放），筆畫仍約 3 px。照上面的規則會把筆畫本身放大成一大塊，所以另外處理。
+    stroke = estimate_stroke_width(crop > 127) or 1.0
+    if h < 2.5 * stroke:
+        thin = max(1, round(h * TRAIN_STROKE / stroke))  # 筆畫縮回約 3 px
+        new_w = max(1, round(w * TRAIN_STROKE / stroke))  # 點：等比例縮小
+        if w >= 2.5 * stroke:  # 橫線：與 fit_ink 相同，只受寬度上限限制
+            new_w = max_w
+        new_h = thin
     content = Image.fromarray(crop.astype(np.uint8)).resize((new_w, new_h), Image.LANCZOS)
 
     width = estimate_stroke_width(np.asarray(content) > 127)
