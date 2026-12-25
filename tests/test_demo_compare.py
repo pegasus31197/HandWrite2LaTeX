@@ -202,6 +202,19 @@ def test_compare_view():
     assert "$$" not in broken and "\\frac{1}" in broken  # 不完整的 LaTeX 只顯示原始碼
 
 
+def test_font_size_follows_the_longest_and_tallest_answer():
+    def size(*answers: str) -> str:
+        rows = [
+            CompareRow(f"{k}_x_ep1_exp1.00.pt", k, a) for k, a in zip("abcd", answers, strict=False)
+        ]
+        return compare_view(rows).split('<div class="cmp ', 1)[1].split('"', 1)[0].strip()
+
+    assert size("x+1", "x") == ""
+    assert size("x+1", "x+1+2+3+4+5+6+7") == "is-medium"  # 每列同字級，由最長的決定
+    assert size("x+1", "\\frac{1}{2}") == "is-tall"  # 分數、總和會讓整列變高
+    assert size("x+" * 14 + "x", "\\sum_{i}i") == "is-long is-tall"
+
+
 def test_waiting_view_fills_in_order():
     keys = ["a_x_ep1_exp1.00.pt", "b_x_ep1_exp1.00.pt"]
     assert waiting_view(keys).count("is-waiting") == 2

@@ -378,57 +378,64 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
                     latex_delimiters=KATEX,
                     elem_id="hw-answers",
                 )
-
-        with gr.Accordion("修改答案與計算", open=False):
-            with gr.Row():
-                with gr.Column():
-                    latex = gr.Textbox(
-                        label="LaTeX（可直接修改，按 Enter 套用到下方方塊）",
-                        lines=1,
-                        buttons=["copy"],
-                    )
-                    info = gr.Markdown()
-                with gr.Column():
-                    rendered = gr.Markdown(latex_delimiters=KATEX, min_height=70)
-                    calc = gr.Markdown(latex_delimiters=KATEX)
-            editor = gr.HTML(
-                editor_value([], "model"),
-                html_template='<div class="hme-editor"></div>',
-                css_template=editor_css,
-                js_on_load=editor_js,
-            )
-        with gr.Accordion("beam search 的候選", open=False):
-            gr.Markdown("依分數排序；% 是平均每個符號的機率。")
-            beams_md = gr.Markdown("辨識後顯示。", latex_delimiters=KATEX_INLINE)
-        with gr.Accordion("用照片辨識", open=False):
-            with gr.Row():
-                photo = gr.Image(
-                    label="上傳或拍一張手寫算式",
-                    type="pil",
-                    sources=["upload", "webcam", "clipboard"],
-                )
-                pre = gr.Image(label="模型實際看到的影像（手寫也會顯示）", interactive=False)
-            with gr.Row():
-                cmp_photo = gr.Button("比較模型（照片）", variant="primary")
-                go_photo = gr.Button("只用單一模型（照片）")
-        with gr.Accordion("模型與設定", open=False):
-            compare_models = gr.CheckboxGroup(
-                label=f"要比較的模型（預設 A–D 各取 val 最高的一個，最多 {MAX_COMPARE} 個）",
-                choices=choices("."),
-                value=default_selection(index),
-            )
-            with gr.Row():
-                model = gr.Dropdown(
-                    label="單一模型", choices=choices("."), value=best_model(index), scale=4
-                )
-                go_sketch = gr.Button("只用單一模型辨識手寫", scale=1)
-            with gr.Row():
-                beam = gr.Slider(1, 5, value=5, step=1, label="beam size（5 = 報告設定；1 最快）")
-                int8 = gr.Checkbox(False, label="int8 加速（CPU，只限模型 D）")
-            with gr.Row():
-                folder = gr.Textbox(".", label="模型子資料夾（. 顯示全部）", scale=4)
-                rescan = gr.Button("重新掃描", scale=1)
-            status = gr.Markdown()
+                with gr.Column(elem_id="hw-more"):
+                    with gr.Accordion("修改答案與計算", open=False):
+                        with gr.Row():
+                            with gr.Column():
+                                latex = gr.Textbox(
+                                    label="LaTeX（可直接修改，按 Enter 套用到下方方塊）",
+                                    lines=1,
+                                    buttons=["copy"],
+                                )
+                                info = gr.Markdown()
+                            with gr.Column():
+                                rendered = gr.Markdown(latex_delimiters=KATEX, min_height=70)
+                                calc = gr.Markdown(latex_delimiters=KATEX)
+                        editor = gr.HTML(
+                            editor_value([], "model"),
+                            html_template='<div class="hme-editor"></div>',
+                            css_template=editor_css,
+                            js_on_load=editor_js,
+                        )
+                    with gr.Accordion("beam search 的候選", open=False):
+                        gr.Markdown("依分數排序；% 是平均每個符號的機率。")
+                        beams_md = gr.Markdown("辨識後顯示。", latex_delimiters=KATEX_INLINE)
+                    with gr.Accordion("用照片辨識", open=False):
+                        with gr.Row():
+                            photo = gr.Image(
+                                label="上傳或拍一張手寫算式",
+                                type="pil",
+                                sources=["upload", "webcam", "clipboard"],
+                            )
+                            pre = gr.Image(
+                                label="模型實際看到的影像（手寫也會顯示）", interactive=False
+                            )
+                        with gr.Row():
+                            cmp_photo = gr.Button("比較模型（照片）", variant="primary")
+                            go_photo = gr.Button("只用單一模型（照片）")
+                    with gr.Accordion("模型與設定", open=False):
+                        compare_models = gr.CheckboxGroup(
+                            label=f"要比較的模型（預設各取 val 最高的一個，最多 {MAX_COMPARE} 個）",
+                            choices=choices("."),
+                            value=default_selection(index),
+                        )
+                        with gr.Row():
+                            model = gr.Dropdown(
+                                label="單一模型",
+                                choices=choices("."),
+                                value=best_model(index),
+                                scale=4,
+                            )
+                            go_sketch = gr.Button("只用單一模型辨識手寫", scale=1)
+                        with gr.Row():
+                            beam = gr.Slider(
+                                1, 5, value=5, step=1, label="beam size（5 = 報告設定；1 最快）"
+                            )
+                            int8 = gr.Checkbox(False, label="int8 加速（CPU，只限模型 D）")
+                        with gr.Row():
+                            folder = gr.Textbox(".", label="模型子資料夾（. 顯示全部）", scale=4)
+                            rescan = gr.Button("重新掃描", scale=1)
+                        status = gr.Markdown()
 
         last = gr.State()
         session = gr.State()

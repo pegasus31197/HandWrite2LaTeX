@@ -47,6 +47,7 @@ LIMITS = {
         "det gcd Pr"
     ).split()
 }
+TALL = LIMITS | {"\\frac", "\\binom", "\\int", "\\iint", "\\oint"}  # 會讓整列變高
 
 
 def _align(pivot: list[str], tokens: list[str]) -> tuple[list[str | None], dict[int, list[str]]]:
@@ -203,7 +204,9 @@ def _size(rows: Sequence[CompareRow]) -> str:
     longest = max(
         (sum(t not in STRUCTURE for t in tokenize(r.latex)) for r in rows if not r.error), default=0
     )
-    return "is-long" if longest > 26 else "is-medium" if longest > 14 else ""
+    size = "is-long" if longest > 26 else "is-medium" if longest > 14 else ""
+    tall = any(t in TALL for r in rows if not r.error for t in tokenize(r.latex))
+    return f"{size} is-tall".strip() if tall else size
 
 
 def _answer(
