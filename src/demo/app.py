@@ -213,7 +213,8 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         """把畫面切到某個模型的答案；順序與下面的 ``outputs`` 相同。"""
         table = compare_view(session.rows, key)
         names = short_names([r.key for r in session.rows])
-        picker = gr.update(choices=[(names[k], k) for k in session.answers], value=key)
+        options = [(names[k], k) for k in session.answers]
+        picker = gr.update(choices=options, value=key, interactive=True)
         if key not in session.answers:
             empty = heatmap_note("沒有模型成功辨識，原因寫在右邊。", next(sequence))
             return (
@@ -256,7 +257,10 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
         entry = model_index(root, folder).get(model_key) if model_key else None
         if entry is None:
             raise gr.Error("請重新掃描並選擇清單內的模型。")
-        version = store.version(entry.path)
+        try:
+            version = store.version(entry.path)
+        except OSError as exc:  # 掃描之後檔案剛好被移除
+            raise gr.Error("模型檔已不在資料夾裡，請按「重新掃描」。") from exc
         t0 = time.perf_counter()
         model = store.get(entry.path, int8=int8)
         t1 = time.perf_counter()
@@ -302,8 +306,9 @@ def build_app(models_dir: Path, device: str = "cpu") -> gr.Blocks:
             values = [gr.skip()] * len(outputs)
             values[0] = img
             values[outputs.index(compare_out)] = waiting_view(picked, rows, busy=True)
-            if not rows:  # 新的一輪：上一張的熱力圖和新的筆跡對不上，先清掉
+            if not rows:  # 新的一輪：上一張的熱力圖和新的筆跡對不上，先清掉，也先不能切回去看
                 values[outputs.index(heat)] = heatmap_note("辨識中…", next(sequence))
+                values[outputs.index(picker)] = gr.update(interactive=False)
             return tuple(values)
 
         yield partial()

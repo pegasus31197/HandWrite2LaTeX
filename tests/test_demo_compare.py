@@ -198,6 +198,11 @@ def test_compare_view():
     assert "沒有哪一種寫法占多數" in compare_view(rows[:2])
     empty = compare_view([CompareRow("a_x_ep1_exp1.00.pt", "A")])
     assert "沒有輸出任何符號" in empty
+    silent = [rows[1], CompareRow("a_x_ep1_exp1.00.pt", "A"), rows[2]]
+    assert "2 個模型的答案都相同，另外 1 個沒有輸出" in compare_view(silent)
+    missing = explain_error(ModuleNotFoundError("x", name="transformers"), "d_x.pt")
+    skipped = compare_view([CompareRow("d_x_ep1_exp1.00.pt", "D", error=missing)])
+    assert "缺少套件 <code>transformers</code>" in skipped and "`" not in skipped
     broken = compare_view([CompareRow("a_x_ep1_exp1.00.pt", "A", "\\frac{1}")])
     assert "$$" not in broken and "\\frac{1}" in broken  # 不完整的 LaTeX 只顯示原始碼
 
@@ -228,7 +233,11 @@ def test_short_names_tell_two_checkpoints_apart():
     keys = ["b_crohme_ep1_exp1.00.pt", "x/c_crohme-pt_ep1_exp2.00.pt", "c_crohme_ep1_exp1.00.pt"]
     assert list(short_names(keys).values()) == ["B", "C1", "C2"]
     view = waiting_view(keys)
-    assert "Transformer（預訓練 + 微調）" in view and "Transformer（只用 CROHME）" in view
+    assert "Transformer crohme-pt ep1<" in view and "Transformer crohme ep1<" in view
+    # 訓練方式相同時靠 epoch 分辨；不照規格命名時直接顯示檔名
+    view = waiting_view(["c_crohme-pt_ep35_exp1.00.pt", "c_mwft_ep38_exp1.00.pt"])
+    assert "crohme-pt ep35<" in view and "mwft ep38<" in view
+    assert ">c_old<" in waiting_view(["c_old.pt", "c_crohme_ep1_exp1.00.pt"])
 
 
 def test_compare_with_real_checkpoints(tmp_path):
@@ -303,6 +312,11 @@ def test_app_compare_flow(tmp_path, monkeypatch):
     # 新的一輪開始就清掉上一張的熱力圖，之後不再動它，直到全部做完
     assert json.loads(steps[0][-1]) == json.loads(steps[0][-1]) | {"note": "辨識中…", "items": []}
     assert not any(isinstance(s[-1], str) for s in steps[1:-1])
+    # 辨識期間不能切回上一張的結果，做完才能選
+    locks = [
+        [v["interactive"] for v in s if isinstance(v, dict) and "interactive" in v] for s in steps
+    ]
+    assert locks == [[False], [], [], [], [], [True]]
     done = tables[-1]
     assert done.index("<b>A</b>") < done.index("<b>B</b>") < done.index("<b>D</b>")
     assert "壞掉的模型" in done and "<mark>7</mark>" in done
@@ -316,6 +330,24 @@ def test_app_compare_flow(tmp_path, monkeypatch):
     picked = show.fn(session, names["a"])
     assert picked[at["latex"] - 1] == "x+7"
     assert json.loads(picked[-1])["note"] == app.NO_ATTENTION
+
+
+def test_single_model_file_removed_after_scan(tmp_path, monkeypatch):
+    gr = pytest.importorskip("gradio")
+    from src.demo import app
+    from tests.test_demo import white_paper
+
+    path = tmp_path / "c_crohme_ep1_exp1.00.pt"
+    path.write_bytes(b"x")
+
+    def gone(self, path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(app.ModelStore, "version", gone)
+    fns = list(app.build_app(tmp_path).fns.values())
+    run = next(f for f in fns if len(f.outputs) > 6)
+    with pytest.raises(gr.Error, match="重新掃描"):
+        run.fn(white_paper(), ".", path.name, 5, False)
 
 
 def test_sympy_worker_times_out_without_blocking():

@@ -71,6 +71,7 @@
 .cmp-meta em { display: block; font-style: normal; color: var(--hw-accent); }
 .cmp-line { width: 56%; border-bottom: 1px dashed #344050; }
 .cmp .cmp-skip { margin: 0; color: var(--hw-muted); font-size: 15px; }
+.cmp .cmp-skip code { display: inline; margin: 0; }
 .cmp .cmp-sum { margin: 8px 14px 0; min-height: 21px; font-size: 14px; color: var(--hw-muted); }
 .cmp-key { color: var(--hw-accent); }
 @media (max-width: 1100px) { .cmp-row { grid-template-columns: 96px minmax(0, 1fr) auto; } }

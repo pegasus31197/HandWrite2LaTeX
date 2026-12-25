@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import html
+import re
 from collections import Counter
 from collections.abc import Sequence
 from difflib import SequenceMatcher
@@ -152,8 +153,9 @@ def _who(key: str, names: dict[str, str]) -> str:
     stem = Path(key).stem
     if kind is None:
         kind = stem
-    elif len(names[key]) > 1:  # 同一個模型的兩個 checkpoint：靠訓練方式分辨
-        kind += "（預訓練 + 微調）" if "-pt_" in stem else "（只用 CROHME）"
+    elif len(names[key]) > 1:  # 同一個模型的兩個 checkpoint：靠訓練資料與 epoch 分辨
+        m = re.fullmatch(r"[a-z]_(?P<data>[\w-]+?)_ep(?P<ep>\d+)_exp[\d.]+", stem)
+        kind = f"{kind} {m['data']} ep{m['ep']}" if m else stem
     return f'<div class="cmp-who"><b>{names[key]}</b><span>{html.escape(kind)}</span></div>'
 
 
@@ -165,11 +167,14 @@ def _row(who: str, answer: str, meta: str = "", cls: str = "") -> str:
 
 
 def _summary(rows: Sequence[CompareRow], marked: bool) -> str:
-    ok = [r for r in rows if not r.error]
-    if len(ok) < 2:
+    answers = [r.latex for r in rows if not r.error]
+    voters = [a for a in answers if a]  # 沒有輸出的不參加投票
+    if len(voters) < 2:
         return ""
-    if len({r.latex for r in ok}) == 1:
-        return f"{len(ok)} 個模型的答案都相同"
+    if len(set(voters)) == 1:
+        silent = len(answers) - len(voters)
+        note = f"，另外 {silent} 個沒有輸出" if silent else ""
+        return f"{len(voters)} 個模型的答案都相同{note}"
     if marked:
         return '<span class="cmp-key">琥珀色</span>是與多數模型不同的符號'
     return "模型的答案不同，但沒有哪一種寫法占多數"
@@ -215,7 +220,9 @@ def _answer(
     who = _who(row.key, names)
     on = "is-active" if active else ""
     if row.error:
-        return _row(who, f'<p class="cmp-skip">略過：{html.escape(row.error)}</p>')
+        # 這裡是 HTML 區塊，Markdown 不會處理反引號，要自己轉成 <code>
+        why = re.sub(r"`([^`]+)`", r"<code>\1</code>", html.escape(row.error))
+        return _row(who, f'<p class="cmp-skip">略過：{why}</p>')
     time = f"<span>{row.infer_ms:.0f} ms</span>"
     if not row.latex:
         return _row(who, '<p class="cmp-skip">沒有輸出任何符號</p>', time, on)
