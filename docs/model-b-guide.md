@@ -1,14 +1,14 @@
 # 模型 B + 評估腳本 開發指南（給 Loui-14 與 AI 助手）
 
 > 作者：pegasus31197（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-15。
-> 規格以 repo 根目錄的 `CLAUDE.md` 為準（檔名是給 Claude Code 讀的，內容就是全組規格），本檔只說明「要做什麼、怎麼接上現有程式」。
+> 規格以 repo 根目錄的 `SPEC.md` 為準（全組規格），本檔只說明「要做什麼、怎麼接上現有程式」。
 > 模型 B 是你確定負責的部分。12/15 更新：共用 beam search 已由 pegasus31197 完成（第 5 節，不用寫）；A–C 都要另外跑「MathWriting 預訓練 + CROHME 微調」，步驟見 `docs/pretrain-finetune-guide.md`。第 6 節的評估腳本來自分工建議，**還沒經組內確認**。
 
 ## 0. 給 AI 助手的指示（請先讀完再動手）
 
-1. 先讀 `CLAUDE.md`（全組規格）、本檔、`src/models/base.py`、`src/models/model_c.py`、`tests/test_model_c.py`、`src/train/registry.py`。模型 B 的寫法請盡量比照模型 C。
+1. 先讀 `SPEC.md`（全組規格）、本檔、`src/models/base.py`、`src/models/model_c.py`、`tests/test_model_c.py`、`src/train/registry.py`。模型 B 的寫法請盡量比照模型 C。
 2. 回覆使用繁體中文；程式碼、變數、技術名詞用英文。
-3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請 Loui-14 聯絡 pegasus31197，不要自己改。
+3. **不可修改**（全組共用或已凍結）：`src/data/`、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`SPEC.md`。需要改這些檔案時，停下來請 Loui-14 聯絡 pegasus31197，不要自己改。
 4. 不要自己假設規格裡標【TBD】的項目（例如用開發集挑 best），遇到時先提醒。
 5. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
 6. import 一律從 repo 根目錄寫（`from src.models.encoder import DenseNetEncoder`），腳本用 `python -m ...` 執行；專案不打包成 package。
@@ -35,7 +35,7 @@ git fetch origin
 git switch -c feat/<你的名字>-model-b origin/feat/train
 ```
 
-- branch 命名照 `CLAUDE.md` 的 Git 規則：`{feat|fix|exp|docs}/{owner}-{簡述}`，例如 `feat/<你的名字>-beam-search`、`feat/<你的名字>-eval`。
+- branch 命名照 `SPEC.md` 的 Git 規則：`{feat|fix|exp|docs}/{owner}-{簡述}`，例如 `feat/<你的名字>-beam-search`、`feat/<你的名字>-eval`。
 - commit 訊息用 Conventional Commits：`feat: 模型 B coverage attention`、`test: ...`。
 - 開 PR 的時機：等 `feat/train` 合併進 `main` 之後，再開 PR 到 `main`。那時 PR 只會顯示你的改動。
 - 期間 `feat/train` 如果有更新，用 `git merge origin/feat/train` 合併進來（禁止 rebase、force push）。
@@ -132,7 +132,7 @@ model:
   dropout: 0.3
 
 train:
-  epochs: 200          # A–C 一律 200 個 epoch（CLAUDE.md「訓練」，12/13 決定）
+  epochs: 200          # A–C 一律 200 個 epoch（SPEC.md「訓練」，12/13 決定）
   batch_size: 16       # 暫定，先和 C 相同
   lr: 3.0e-4
   weight_decay: 1.0e-4
@@ -185,7 +185,7 @@ pegasus31197 已經寫好 `src/models/beam_search.py`（測試在 `tests/test_be
 
 ## 6. 評估腳本（建議分工，待確認）
 
-規格見 `CLAUDE.md`「評估」，該段【凍結】：test 不剔除任何樣本，分母固定 986；預測和標註都經過 `normalize` → `tokenize` 再比較。指標一律呼叫 `src/eval/metrics.py`，**不可自己重算**。
+規格見 `SPEC.md`「評估」，該段【凍結】：test 不剔除任何樣本，分母固定 986；預測和標註都經過 `normalize` → `tokenize` 再比較。指標一律呼叫 `src/eval/metrics.py`，**不可自己重算**。
 
 - 已經有的（pegasus31197 寫的，可以參考或重用）：
   - `python -m src.train.score_checkpoint --checkpoint <best.pt> --split test [--beam 5]`：A–C 的 predict + 打分數，輸出 `id\tref\tpred` 的 tsv，依長度分組。
