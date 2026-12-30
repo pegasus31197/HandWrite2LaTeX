@@ -26,7 +26,7 @@ NCUE 深度學習期末專題，4 人。
   - 來源：TC-11 已無法連線，改從 [Zenodo 的 ICDAR 2023 CROHME 套件](https://zenodo.org/records/8428035)（CC BY-NC-SA 3.0）的 `INKML/train/CROHME2019/` 取出。`python -m scripts.fetch_crohme` 只下載需要的約 30 MB，放到 `data/raw/crohme2014/{train,test}/`。
   - 取哪些檔由 `scripts/crohme2014/{train,test}_ids.txt` 決定：test 為套件內 `listTestInkml.txt` 的 986 筆；train 8,834 筆（官方 8,836，套件缺 `MfrDB0104` 等 2 筆）。
   - 切法：train 依 id 排序後用 `random.Random(42)` 打亂，前 `round(N × 0.05)` 筆為 val（val 442、train 8,392）。
-- 輔助資料：MathWriting 官方 InkML（CC BY-NC-SA 4.0），只用於預訓練（A–C 的第二組結果，見「訓練」）；使用 normalizedLabel。依序過濾：
+- 輔助資料：MathWriting 官方 InkML（CC BY-NC-SA 4.0），只用於預訓練（A–C 的第二組結果，見「訓練」；以及模型 D 的補充實驗，`configs/model_d_pt.yaml`，12/30 組內同意）；使用 normalizedLabel。依序過濾：
   1. 只保留 `tokenize(normalize(normalizedLabel))`（之後同樣移除冗餘括號）的 token 全部在 vocab.txt 內的樣本。
   2. 剔除與 CROHME 寫法衝突的樣本（normalizedLabel 把 `\sin` 寫成 `sin`、把省略號展開），符合任一條就剔除：
      - 原始 `label` 經 normalize 後含有任一函數指令（`FUNCTION_NAMES` 的 32 個，例如 `\sin`）
