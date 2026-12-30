@@ -1,14 +1,14 @@
 # 模型 D（TrOCR 微調）+ Demo 開發指南（給 joe20051119 與 AI 助手）
 
 > 作者：pegasus31197（資料管線、encoder、訓練框架負責人）。最後更新：2026-12-10。
-> 規格以 repo 根目錄的 `CLAUDE.md` 為準（檔名是給 Claude Code 讀的，內容就是全組規格），本檔只說明「要做什麼、怎麼接上現有程式」。
+> 規格以 repo 根目錄的 `SPEC.md` 為準（全組規格），本檔只說明「要做什麼、怎麼接上現有程式」。
 > 模型 D 是你確定負責的部分。第 6 節的 Gradio Demo 與第 7 節的自建測試集來自分工建議，**還沒經組內確認**。
 
 ## 0. 給 AI 助手的指示（請先讀完再動手）
 
-1. 先讀 `CLAUDE.md`（全組規格）、本檔、`src/models/base.py`、`src/data/dataset.py`、`src/train/checkpoint.py`、`src/train/train.py`（D 的訓練流程要照它的慣例）。
+1. 先讀 `SPEC.md`（全組規格）、本檔、`src/models/base.py`、`src/data/dataset.py`、`src/train/checkpoint.py`、`src/train/train.py`（D 的訓練流程要照它的慣例）。
 2. 回覆使用繁體中文；程式碼、變數、技術名詞用英文。
-3. **不可修改**（全組共用或已凍結）：`src/data/`（Demo 的 `src/data/preprocess.py` 例外，見第 6 節）、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`CLAUDE.md`。需要改這些檔案時，停下來請 joe20051119 聯絡 pegasus31197，不要自己改。
+3. **不可修改**（全組共用或已凍結）：`src/data/`（Demo 的 `src/data/preprocess.py` 例外，見第 6 節）、`src/eval/metrics.py`、`src/models/base.py`、`src/models/encoder.py`、`src/models/model_c.py`、`src/train/train.py`、`src/train/checkpoint.py`、`vocab.txt`、`scripts/`、`SPEC.md`。需要改這些檔案時，停下來請 joe20051119 聯絡 pegasus31197，不要自己改。
 4. 不要自己假設規格裡標【TBD】的項目，遇到時先提醒。
 5. 每次 commit 前執行 `ruff format . && ruff check .` 與 `pytest`，全部通過才 commit。
 6. import 一律從 repo 根目錄寫（`from src.data.dataset import CrohmeDataset`），腳本用 `python -m ...` 執行；專案不打包成 package。
@@ -33,7 +33,7 @@ git fetch origin
 git switch -c feat/<你的名字>-model-d origin/feat/train
 ```
 
-- branch 命名照 `CLAUDE.md` 的 Git 規則：`{feat|fix|exp|docs}/{owner}-{簡述}`。
+- branch 命名照 `SPEC.md` 的 Git 規則：`{feat|fix|exp|docs}/{owner}-{簡述}`。
 - commit 訊息用 Conventional Commits：`feat: TrOCR 微調訓練腳本`。
 - 等 `feat/train` 合併進 `main` 之後，再開 PR 到 `main`。期間有更新就用 `git merge origin/feat/train`（禁止 rebase、force push）。
 
@@ -61,7 +61,7 @@ prepare 完成時應該印出 train 8,392、val 442、test 986。
 - `generate` 的輸出格式和 A–C 一樣：**token 用單一空白串接**。TrOCR 解碼出 LaTeX 字串 `s` 之後，回傳 `" ".join(tokenize(normalize(s)))`（`from src.data.normalize import normalize, tokenize`）。
 - 評估和 A–C 完全相同（第 5 節）。
 
-### 由你用實驗決定的（`CLAUDE.md` 已授權）
+### 由你用實驗決定的（`SPEC.md` 已授權）
 1. **輸出 vocab**：
    - (a) 沿用 TrOCR tokenizer：直接訓練 LaTeX 字串，保留預訓練 decoder 的知識。
    - (b) 改用 `vocab.txt`（112 個 token）：換掉 decoder 的 embedding 和輸出層，輸出和 A–C 一致，但這兩層要從頭學。
@@ -111,7 +111,7 @@ TrOCR 的設定細節（漏掉的話訓練會靜悄悄地出錯）：
 
 ## 6. Gradio Demo（建議分工，待確認；目標 12/31）
 
-規格見 `CLAUDE.md`「Demo」：
+規格見 `SPEC.md`「Demo」：
 
 - Sketchpad 畫布 + 圖片上傳；模型下拉選單；輸出 LaTeX 文字框與 KaTeX 渲染。
 - **所有輸入都必須經過 `src/data/preprocess.py`**，與訓練一致。
@@ -134,7 +134,7 @@ def image_from_raster(image: Image.Image) -> Image.Image:
     """Sketchpad／上傳的圖片 → 與 data/processed 相同格式的灰階影像。"""
 ```
 
-要做到和訓練影像一致（數字見 `CLAUDE.md`「資料」的「渲染」）：
+要做到和訓練影像一致（數字見 `SPEC.md`「資料」的「渲染」）：
 1. 轉灰階；如果是白底黑字（例如拍照或上傳的圖），要反相成**黑底白字**（0 = 背景）。
 2. 裁切到筆跡的 bounding box（先去掉雜訊，例如用閾值二值化）。
 3. 等比例縮放：內容高 **100 px**；太寬時改成內容寬上限 **1008 px**。
@@ -147,7 +147,7 @@ def image_from_raster(image: Image.Image) -> Image.Image:
 
 ## 7. 自建測試集（【TBD】）
 
-Proposal 有提到 200 筆的自建測試集，但 `CLAUDE.md` 沒有規格：收集方式（紙本拍照或畫布）、標註方式、評估流程都還沒決定。**先不要做**，等組內決定後再寫進 `CLAUDE.md`。
+Proposal 有提到 200 筆的自建測試集，但 `SPEC.md` 沒有規格：收集方式（紙本拍照或畫布）、標註方式、評估流程都還沒決定。**先不要做**，等組內決定後再寫進 `SPEC.md`。
 
 ## 8. 在 Google Colab 上訓練
 
