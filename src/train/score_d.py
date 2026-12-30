@@ -5,6 +5,7 @@
 
     # 推論時間（SPEC.md「評估」：batch=1、beam=5、4 threads、先 warm-up 10 筆、只計 generate）
     python -m src.train.score_d --checkpoint <pt> --time --device cpu
+    # 另外輸出每筆時間 id\tpred_tokens\tms（與 time_inference 同格式；--out 指定路徑）
     python -m src.train.score_d --pretrained --time --limit 50   # 還沒訓練時先用預訓練權重量
 
     # int8 dynamic quantization（只限 CPU；評分與量時間都可加）
@@ -103,11 +104,16 @@ def time_generate(
     warmup: int = 10,
     limit: int | None = None,
     device: torch.device,
+    out_tsv: Path | None = None,
 ) -> dict[str, float]:
-    """batch=1，先暖機，再從第 1 筆開始只計 ``generate()`` 的時間（毫秒）。"""
+    """batch=1，先暖機，再從第 1 筆開始只計 ``generate()`` 的時間（毫秒）。
+
+    ``out_tsv``：另外寫出每筆的 ``id\tpred_tokens\tms``（與 ``time_inference`` 同格式）。
+    """
     if warmup < 0 or (limit is not None and limit < 1):
         raise ValueError("warmup 不可為負，limit 必須為正數")
     times: list[float] = []
+    rows: list[tuple[str, int, float]] = []
     loader = _loader(model, root, split, 1, None)
     if not len(loader):
         raise ValueError(f"{root / split} 沒有樣本")
@@ -119,10 +125,16 @@ def time_generate(
         if device.type == "cuda":
             torch.cuda.synchronize()
         t0 = time.perf_counter()
-        model.generate(img, None, beam_size=beam_size, max_len=max_len)
+        pred = model.generate(img, None, beam_size=beam_size, max_len=max_len)
         if device.type == "cuda":
             torch.cuda.synchronize()
         times.append((time.perf_counter() - t0) * 1000)
+        rows.append((batch["ids"][0], len(pred[0].split()), times[-1]))
+    if out_tsv is not None:
+        out_tsv.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_tsv, "w", encoding="utf-8", newline="\n") as f:
+            for sample_id, n_tokens, ms in rows:
+                f.write(f"{sample_id}\t{n_tokens}\t{ms:.1f}\n")
     return {
         "n": len(times),
         "mean_ms": statistics.fmean(times),
@@ -175,8 +187,12 @@ def main(argv: list[str] | None = None) -> int:
         model = quantize_int8(model)
         name += "_int8"
     root = Path(args.data)
+    mode = "greedy" if args.beam == 1 else f"beam{args.beam}"
+    base = Path(args.checkpoint).parent if args.checkpoint else Path("results")
 
     if args.time:
+        suffix = "" if args.limit is None else f"_first{args.limit}"
+        tsv = Path(args.out) if args.out else base / f"{name}_{args.split}_time_{mode}{suffix}.tsv"
         r = time_generate(
             model,
             root,
@@ -185,6 +201,7 @@ def main(argv: list[str] | None = None) -> int:
             max_len=args.max_len,
             limit=args.limit,
             device=dev,
+            out_tsv=tsv,
         )
         threads = f"，{torch.get_num_threads()} threads" if dev.type == "cpu" else ""
         print(
@@ -194,10 +211,9 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"平均 {r['mean_ms']:.0f} ms｜中位數 {r['median_ms']:.0f} ms｜最慢 {r['max_ms']:.0f} ms"
         )
+        print(f"每筆時間已寫入 {tsv}")
         return 0
 
-    mode = "greedy" if args.beam == 1 else f"beam{args.beam}"
-    base = Path(args.checkpoint).parent if args.checkpoint else Path("results")
     out = Path(args.out) if args.out else base / f"{name}_{args.split}_{mode}.tsv"
     r = score(
         model,

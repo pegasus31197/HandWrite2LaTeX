@@ -345,10 +345,11 @@ def test_time_generate_restarts_after_warmup(tmp_path, monkeypatch, size, limit)
     class Recorder:
         def generate(self, img, mask, **kwargs):
             seen.append(img.item())
+            return ["x " * (img.item() % 3 + 1)]
 
     def batches(model, root, split, batch_size, limit):
         n = min(size, limit) if limit is not None else size
-        return [{"img": torch.tensor(i)} for i in range(n)]
+        return [{"img": torch.tensor(i), "ids": [f"s{i}"]} for i in range(n)]
 
     monkeypatch.setattr(score_d, "_loader", batches)
     result = score_d.time_generate(
@@ -359,6 +360,11 @@ def test_time_generate_restarts_after_warmup(tmp_path, monkeypatch, size, limit)
         max_len=200,
         limit=limit,
         device=torch.device("cpu"),
+        out_tsv=tmp_path / "time.tsv",
     )
-    assert result["n"] == (limit or size)
-    assert seen == [i % size for i in range(10)] + list(range(limit or size))
+    n = limit or size
+    assert result["n"] == n
+    assert seen == [i % size for i in range(10)] + list(range(n))
+    rows = [line.split("\t") for line in (tmp_path / "time.tsv").read_text().splitlines()]
+    assert [(r[0], int(r[1])) for r in rows] == [(f"s{i}", i % 3 + 1) for i in range(n)]
+    assert all(float(r[2]) >= 0 for r in rows)
