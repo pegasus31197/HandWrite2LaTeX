@@ -1,0 +1,23 @@
+# 模型 D 補充實驗（第 2 段）：從 configs/model_d_pt.yaml 的 last.pt 接著在 CROHME 微調
+# 負責：joe20051119。結果與最終版 D（model_d_resize.yaml）比較，兩者只差有沒有 MathWriting 預訓練。
+#
+#   python -m src.train.train_d --config configs/model_d_ft.yaml --out runs/d_ft
+#
+# 除了 init_from 與 data.name，其餘與 model_d_resize.yaml 完全相同（tests/test_model_d.py 檢查）。
+model:
+  name: d
+  pretrained: microsoft/trocr-small-handwritten
+  image_mode: resize
+
+train:
+  epochs: 20
+  batch_size: 16
+  lr: 5.0e-5
+  weight_decay: 0.01
+  warmup_steps: 500
+  min_lr_ratio: 0.01
+  init_from: runs/d_pt/last.pt
+
+data:
+  root: data/processed
+  name: crohme-pt  # best 檔名：d_crohme-pt_ep{N}_exp{val}.pt

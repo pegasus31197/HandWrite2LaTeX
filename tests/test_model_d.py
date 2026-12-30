@@ -265,6 +265,41 @@ def test_repo_configs_differ_only_in_image_mode():
     assert pad == resize
 
 
+def test_pretrain_finetune_configs():
+    """補充實驗：預訓練與最終版 D 同一個 model 區段；微調只多了 init_from（與 best 檔名）。"""
+    root = Path(__file__).resolve().parents[1] / "configs"
+    final = load_config(root / "model_d_resize.yaml")
+    pt = load_config(root / "model_d_pt.yaml")
+    ft = load_config(root / "model_d_ft.yaml")
+    assert pt["model"] == final["model"] == ft["model"]
+    assert pt["data"]["root"] == "data/mathwriting_clean"
+    assert pt["data"]["val_root"] == "data/processed"
+    assert ft["train"]["init_from"] == "runs/d_pt/last.pt"
+    ft["train"]["init_from"] = None
+    ft["data"]["name"] = final["data"]["name"]
+    assert ft == final
+
+
+def test_init_from_loads_weights(tmp_path, processed):
+    first = tmp_path / "first"
+    train(write_config(tmp_path / "a.yaml", processed), first, device="cpu", model=tiny_model())
+    init = first / "last.pt"
+    # lr 0：權重不會再變，訓練完應與 init 完全相同
+    cfg = write_config(tmp_path / "b.yaml", processed, lr=0.0, init_from=str(init), epochs=1)
+    out = tmp_path / "second"
+    torch.manual_seed(1)
+    train(cfg, out, device="cpu", model=tiny_model(dropout=0.1))
+    torch.testing.assert_close(
+        checkpoint.load(out / "last.pt")["model"], checkpoint.load(init)["model"], rtol=0, atol=0
+    )
+    # model 區段不同（例如 pad 與 resize）時拒絕載入
+    bad = yaml.safe_load(cfg.read_text("utf-8"))
+    bad["model"]["image_mode"] = "resize"
+    cfg.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    with pytest.raises(ValueError, match="model 區段"):
+        train(cfg, tmp_path / "third", device="cpu", model=tiny_model())
+
+
 def test_train_d_end_to_end_and_resume(tmp_path, processed, monkeypatch):
     cfg = write_config(tmp_path / "d.yaml", processed)
     out = tmp_path / "run"
