@@ -1,6 +1,60 @@
 # HandWrite2LaTeX
 
-手寫數學式辨識（Handwritten Math → LaTeX）。規格見 [CLAUDE.md](CLAUDE.md)。
+手寫數學式辨識（Handwritten Math → LaTeX）：把手寫算式轉成 LaTeX。NCUE 深度學習期末專題。
+
+在 CROHME 2014 上比較四種模型，附 Gradio Demo（手寫、照片、並排比較、attention 熱力圖）與書寫板 Demo。
+完整規格見 [CLAUDE.md](CLAUDE.md)。
+
+## 結果
+
+CROHME 2014 test 986 筆、beam 5。推論時間在 i5-10210U（batch 1、4 threads）上量測，只計 `generate()`。
+
+| 模型 | 訓練方式 | ExpRate | ≤1 | ≤2 | SER | 推論 |
+|---|---|---:|---:|---:|---:|---:|
+| A：DenseNet + GRU（無 attention） | 只用 CROHME | 11.46% | 23.02% | 30.12% | 63.46% | 230.7 ms |
+| | 預訓練 + 微調 | 25.76% | 37.93% | 47.67% | 39.52% | 193.5 ms |
+| B：DenseNet + GRU + attention | 只用 CROHME | 35.60% | 49.39% | 59.43% | 25.73% | 144.8 ms |
+| | 預訓練 + 微調 | 59.13% | 72.72% | 81.14% | 9.85% | **142.9 ms** |
+| C：DenseNet + Transformer | 只用 CROHME | 42.60% | 57.30% | 66.43% | 20.47% | 363.0 ms |
+| | 預訓練 + 微調 | **64.81%** | **77.18%** | **85.70%** | **8.52%** | 341.3 ms |
+| D：TrOCR-small 微調 | 只用 CROHME | 41.28% | 59.94% | 67.14% | 17.75% | 1,613 ms |
+
+- ExpRate：整條算式完全正確的比例；≤1、≤2：最多錯 1、2 個 token 的比例；SER：符號錯誤率（越低越好）。
+- 預訓練用 MathWriting，已剔除與開發集、test 標註相同的式子。
+- 詳細分析：[A](docs/model-a-results.md)、[B](docs/model-b-results.md)、[C](docs/model-c-results.md)、[D](docs/model-d-results.md)。
+
+## 分工
+
+| 組員 | 項目 | 內容 | PR |
+|---|---|---|---|
+| [billy0621](https://github.com/billy0621) | **模型 A** | GRU decoder（無 attention）的實作與測試；只用 CROHME、預訓練 + 微調兩組訓練 | [#21](https://github.com/pegasus31197/HandWrite2LaTeX/pull/21) |
+| | 結果分析 | test 與開發集評分、McNemar 檢定、錯誤分析 | [#21](https://github.com/pegasus31197/HandWrite2LaTeX/pull/21) |
+| | Code review | attention 熱力圖、推論時間量測 | [#26](https://github.com/pegasus31197/HandWrite2LaTeX/pull/26)、[#28](https://github.com/pegasus31197/HandWrite2LaTeX/pull/28) |
+| | PR 合併 | 合併 14 個 PR（資料管線、共用框架、模型 D、Gradio Demo 等） | |
+| [Loui-14](https://github.com/Loui-14) | **模型 B** | GRU + coverage attention 的實作與測試；兩組訓練與結果分析；attention 熱力圖輸出工具 | [#11](https://github.com/pegasus31197/HandWrite2LaTeX/pull/11) |
+| | 評估流程修正 | 統一驗證集路徑、保留可評分樣本、指標的輸入檢查 | [#16](https://github.com/pegasus31197/HandWrite2LaTeX/pull/16) |
+| | Demo 與書寫板修正 | 取消過期的辨識、限制模型存取範圍、方程式解集與雙階乘 | [#17](https://github.com/pegasus31197/HandWrite2LaTeX/pull/17)、[#19](https://github.com/pegasus31197/HandWrite2LaTeX/pull/19) |
+| | 模型 C、D 修正 | D 的續訓重現與計時方式、C 的資料重疊分析 | [#18](https://github.com/pegasus31197/HandWrite2LaTeX/pull/18)、[#20](https://github.com/pegasus31197/HandWrite2LaTeX/pull/20) |
+| | Code review | 模型 B 解碼加速、attention 熱力圖、書寫板、並排比較 | [#25](https://github.com/pegasus31197/HandWrite2LaTeX/pull/25)、[#26](https://github.com/pegasus31197/HandWrite2LaTeX/pull/26)、[#27](https://github.com/pegasus31197/HandWrite2LaTeX/pull/27)、[#30](https://github.com/pegasus31197/HandWrite2LaTeX/pull/30) |
+| [pegasus31197](https://github.com/pegasus31197) | **模型 C** | Transformer decoder 的實作與測試；兩組訓練、額外的預訓練實驗與結果分析 | [#6](https://github.com/pegasus31197/HandWrite2LaTeX/pull/6)、[#10](https://github.com/pegasus31197/HandWrite2LaTeX/pull/10) |
+| | 專案架構 | 規格、LaTeX 正規化與 tokenizer、評估指標 | [#1](https://github.com/pegasus31197/HandWrite2LaTeX/pull/1) |
+| | 資料管線 | CROHME 標註清理與渲染、資料增強、vocab、MathWriting 預訓練資料 | [#5](https://github.com/pegasus31197/HandWrite2LaTeX/pull/5)、[#9](https://github.com/pegasus31197/HandWrite2LaTeX/pull/9) |
+| | A–C 共用元件 | DenseNet encoder、訓練框架、beam search、評分與計時工具 | [#6](https://github.com/pegasus31197/HandWrite2LaTeX/pull/6)、[#9](https://github.com/pegasus31197/HandWrite2LaTeX/pull/9) |
+| | Demo | 雙螢幕書寫板、attention 熱力圖、A–D 並排比較、介面設計 | [#8](https://github.com/pegasus31197/HandWrite2LaTeX/pull/8)、[#26](https://github.com/pegasus31197/HandWrite2LaTeX/pull/26)、[#30](https://github.com/pegasus31197/HandWrite2LaTeX/pull/30)、[#32](https://github.com/pegasus31197/HandWrite2LaTeX/pull/32) |
+| | 量測與整合 | A–D 在 i5-10210U 的推論時間、模型 B 解碼加速、分支整合與公開版整理 | [#25](https://github.com/pegasus31197/HandWrite2LaTeX/pull/25)、[#28](https://github.com/pegasus31197/HandWrite2LaTeX/pull/28)、[#31](https://github.com/pegasus31197/HandWrite2LaTeX/pull/31) |
+| [joe20051119](https://github.com/joe20051119) | **模型 D** | TrOCR 微調與評分；pad／resize 兩種影像縮放比較、int8 量化、結果分析 | [#13](https://github.com/pegasus31197/HandWrite2LaTeX/pull/13) |
+| | Gradio Demo | 手寫與照片辨識、照片前處理、拖曳修正符號、SymPy 計算 | [#14](https://github.com/pegasus31197/HandWrite2LaTeX/pull/14) |
+| | Code review | attention 熱力圖、模型下載說明、並排比較 | [#26](https://github.com/pegasus31197/HandWrite2LaTeX/pull/26)、[#29](https://github.com/pegasus31197/HandWrite2LaTeX/pull/29)、[#30](https://github.com/pegasus31197/HandWrite2LaTeX/pull/30) |
+
+## 模型權重
+
+最終版 `.pt` 放在 [Releases](https://github.com/pegasus31197/HandWrite2LaTeX/releases)。下載後放進 `demo_models/`，再啟動 Demo：
+
+```bash
+python -m src.demo.app
+```
+
+使用方式見 [src/demo/README.md](src/demo/README.md)。
 
 ## 安裝
 
