@@ -1,0 +1,24 @@
+# 模型 D 補充實驗（第 1 段）：用乾淨版 MathWriting 繼續預訓練，之後用 configs/model_d_ft.yaml 在 CROHME 微調
+# 負責：joe20051119。主表的 D 仍是 model_d_resize.yaml；本實驗只用來把「架構」和「預訓練資料」分開。
+#
+#   python -m src.train.train_d --config configs/model_d_pt.yaml --out runs/d_pt
+#
+# 起點仍是 microsoft/trocr-small-handwritten（已用手寫文字行預訓練），不是從頭訓練。
+# 照 A–C 第 2 組的預訓練規則：20 epoch、warmup 2000，其餘同 D 第 1 組（model_d_resize.yaml）。
+model:
+  name: d
+  pretrained: microsoft/trocr-small-handwritten
+  image_mode: resize
+
+train:
+  epochs: 20
+  batch_size: 16
+  lr: 5.0e-5
+  weight_decay: 0.01
+  warmup_steps: 2000
+  min_lr_ratio: 0.01
+
+data:
+  root: data/mathwriting_clean  # 乾淨版 MathWriting（已剔除開發集與 test 的式子）
+  name: mathwriting-clean
+  val_root: data/processed      # 用 CROHME val 監控遷移效果

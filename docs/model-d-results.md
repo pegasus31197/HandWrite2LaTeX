@@ -1,6 +1,6 @@
 # 模型 D（TrOCR-small 微調）結果整理
 
-最後更新：2026-12-24。負責：joe20051119。分支：`feat/y-model-d`。
+最後更新：2026-12-30（加入補充實驗 D＋MW，第 5.6 節）。負責：joe20051119。分支：`feat/y-model-d`。
 規格以 `SPEC.md` 為準；本檔只整理實驗、結果與決策，供審查。實作說明見 `docs/model-d-guide.md`。
 
 ## 1. 結論
@@ -16,6 +16,8 @@
 - int8 dynamic quantization（CPU，Ryzen 7 8845HS）：beam 5 推論時間 1,151 → 536 ms（−53%），ExpRate −1.12 pp（41.28% → 40.16%）。
 - 與只用 CROHME 訓練的 C baseline（42.60%）接近，低於 B、C 的預訓練 + 微調版（59.13%、64.81%）：
   大型的一般手寫文字預訓練（6,160 萬參數）沒有比 MathWriting 數學式預訓練的小模型（C：638 萬參數）有效（第 5.4 節）。
+- 補充實驗 D＋MW（先用 MathWriting 預訓練再微調，不是主表的 D）：test ExpRate **64.30%**（beam 5、CPU），比 D 多 23.02 pp（p = 3.89e-46），
+  和 C 預訓練 + 微調分不出差別（−0.71 pp，p = 0.671）。只訓練一次，微調方式和 A–C 第 2 組不同（第 5.6 節）。
 
 ## 2. 評估方式與注意事項
 
@@ -185,12 +187,44 @@ test 逐筆比較（beam 5）：只有 resize 對 112 筆、只有 pad 對 76 �
   預訓練資料是不是**數學式**比模型大小重要：TrOCR 的預訓練是一行一行的文字，沒有分數、上下標這類二維結構，而這正是 D 錯最多的地方（第 5.3 節）。
 - 依長度（beam 5）：D 在 11–20 token（43.21%）與 ≥31（12.15%）比 C baseline（36.93%、8.41%）好，在 ≤10 token（55.86%）比 C baseline（62.34%）差。
 - MathWriting 論文報告的 TrOCR 微調 exact match 約 25%（指南第 3 節），D 在 CROHME 上的 41% 在合理範圍。
-- 沒有做的實驗：用 MathWriting 對 D 預訓練、改用 `vocab.txt` 作為輸出（指南方案 (b)）。
+- 沒有做的實驗：改用 `vocab.txt` 作為輸出（指南方案 (b)）。用 MathWriting 對 D 預訓練見第 5.6 節。
 
 ### 5.5 vocab 的限制
 
 - D 的輸出不受 `vocab.txt` 限制（TrOCR tokenizer 可以拼出任何字串），但 CROHME train 沒有出現的符號（例如 `\Gamma`、`\Omega`、大寫 `D`）D 也學不到。
 - Demo 的符號編輯器把英文與希臘字母全部列出，`vocab.txt` 以外的標成虛線框，讓使用者手動修正（`src/demo/README.md`）。
+
+### 5.6 補充實驗：D＋MW（MathWriting 預訓練 + 微調）
+
+用來把「架構」和「預訓練資料」分開。主表的 D 不變，D＋MW 只當補充實驗。
+
+- **設定**
+  - 預訓練：`configs/model_d_pt.yaml`，`data/mathwriting_clean` 20 epoch、`warmup_steps` 2000、val 用 `data/processed`（同 SPEC 對 A–C 第 2 組的預訓練）。
+  - 微調：`configs/model_d_ft.yaml`，`init_from` 預訓練的 `last.pt`（第 20 epoch）；其餘與最終版 `model_d_resize.yaml` 相同（只差 `train.init_from`、`data.name`）。
+  - **微調方式和 A–C 第 2 組不同**：D＋MW 照原本的 D（20 epoch、lr 5e-5、沒有正則化）；A–C 第 2 組是 100 epoch、lr 為預訓練的 1/3、warmup 500、label smoothing 0.1、weight decay 0.05、EMA 0.999。
+  - 在 RTX 5070 上訓練，只訓練一次。
+- **訓練紀錄**（CROHME val，greedy，GPU）：預訓練從第 1 epoch 25.79% 升到第 20 epoch 51.13%（最高 51.81%，第 17 epoch）；微調 best 在第 11 epoch，82.81%。
+- **CROHME 2014 test（986 筆）**
+
+| 版本 | 解碼 | ExpRate | ≤1 | ≤2 | SER | 執行 |
+|---|---|---|---|---|---|---|
+| D（主表） | beam 5 | 41.28% | 59.94% | 67.14% | 17.75% | CPU |
+| D＋MW | beam 5 | 64.30% | 76.98% | 83.67% | 9.63% | CPU |
+| D＋MW | beam 5 | 64.30% | — | — | 9.65% | GPU（逐筆只差 1 筆） |
+| D＋MW | greedy | 64.20% | 76.98% | 83.16% | 10.14% | GPU |
+
+- **逐筆比較（McNemar exact，test、beam 5、CPU）**
+
+| 比較 X vs Y | 只有 X 對 | 只有 Y 對 | Y − X | p |
+|---|---|---|---|---|
+| D vs D＋MW | 30 | 257 | +23.02 pp | 3.89e-46 |
+| C 預訓練 + 微調（65.01%）vs D＋MW | 103 | 96 | −0.71 pp | 0.671 |
+| B 預訓練 + 微調（59.53%）vs D＋MW | 94 | 141 | +4.77 pp | 0.00262 |
+
+  B、C 用 12/30 在 CPU 重跑的預測，所以和第 5.4 節表格的數字（59.13%、64.81%，出自各模型的結果文件）不同。
+- **開發集（2,346 筆，beam 5，GPU）**：D 42.07%、D＋MW 61.76%。
+- **限制**：只訓練一次，p 值只代表換一批考題的誤差；微調方式和 A–C 不同，所以和 C 的比較不是只差架構。
+- 預測與訓練紀錄：prerelease `exp-d-pretrain`（`d_ft_test_beam5_cpu.tsv`、`d_ft_test_beam5.tsv`、`d_ft_test_greedy.tsv`、`d_ft_dev_beam5.tsv`、`d_final_dev_beam5.tsv`、`d_pt_metrics.jsonl`、`d_ft_metrics.jsonl`）。權重放共享 Drive。
 
 ## 6. 決策紀錄
 
@@ -202,6 +236,7 @@ test 逐筆比較（beam 5）：只有 resize 對 112 筆、只有 pad 對 76 �
 | 12/13 | 加入 int8 選項（`score_d --int8`） | fp32 beam 5 在 CPU 上 1.1 s，int8 減半，準確率只掉約 1 pp |
 | 12/13 | **最終版 D = resize ep16 + beam 5** | val 74.43% > pad 70.59%；test 同方向（p = 0.011） |
 | 12/21 | 新增 `configs/model_d_resize.yaml` | repo 原本只有 pad 版設定，無法重現最終版 |
+| 12/30 | 補充實驗 D＋MW：MathWriting 預訓練 + 微調；主表的 D 不變 | 把架構和預訓練資料分開；D＋MW 只訓練一次、微調方式和 A–C 不同，列為補充 |
 
 ## 7. 待辦
 

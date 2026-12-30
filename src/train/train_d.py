@@ -12,6 +12,9 @@
   ``ignore_index=-100``。
 - 每個 epoch 用 val 跑 greedy ``generate``，以 ``src/eval/metrics.py`` 算 ExpRate 挑 best
   （同分看 SER；共用 ``evaluate``，含 ``unseen_*``）。
+- 預訓練 → 微調：``train.init_from`` 先載入另一個 checkpoint 的模型權重（optimizer、排程
+  從頭開始；``--resume`` 時忽略），兩個階段的 ``model`` 區段必須相同；``data.val_root`` 讓 val
+  從另一個資料夾讀。
 - ``--out`` 底下：``last.pt``（續訓用）、``d_crohme_ep{N}_exp{val}.pt``（best，只留一份）、
   ``metrics.jsonl``、``tb/``（TensorBoard）、``config.yaml``。
 
@@ -34,7 +37,14 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from src.data.dataset import CrohmeDataset
-from src.models.model_d import LABEL_PAD_ID, PRETRAINED, TrOCRRecognizer, collate_d, to_pixels
+from src.models.model_d import (
+    LABEL_PAD_ID,
+    PRETRAINED,
+    TrOCRRecognizer,
+    collate_d,
+    encode_targets,
+    to_pixels,
+)
 from src.train import checkpoint
 from src.train.train import _autocast, _better, _labels, _subset, evaluate, lr_factor
 
@@ -63,6 +73,7 @@ TRAIN_DEFAULTS: dict[str, Any] = {
     "val_every": 1,
     "max_target_len": 200,  # train label 的 TrOCR token 上限（含 </s>）；train 實測最長 90
     "val_max_len": 200,
+    "init_from": None,  # 預訓練的 checkpoint 路徑（只載入模型權重）
 }
 DATA_DEFAULTS: dict[str, Any] = {"root": "data/processed", "name": "crohme", "val_root": None}
 
@@ -163,6 +174,12 @@ def train(
     scaler = torch.amp.GradScaler(dev.type, enabled=use_amp)
 
     start_epoch, step, best = 0, 0, None
+    if tcfg["init_from"] and not resume:
+        init = checkpoint.load(tcfg["init_from"])
+        if init["config"]["model"] != cfg["model"]:
+            raise ValueError(f"設定檔的 model 區段與 {tcfg['init_from']} 不同，權重接不上")
+        model.load_state_dict(init["model"])
+        print(f"從 {tcfg['init_from']}（epoch {init.get('epoch')}）載入模型權重", flush=True)
     if resume:
         state = checkpoint.load(last_path)
         if state["config"]["model"] != cfg["model"]:
@@ -180,10 +197,14 @@ def train(
 
     writer = SummaryWriter(out / "tb", purge_step=step if resume else None)
     n_params = sum(p.numel() for p in model.parameters()) / 1e6
+    lengths = [len(t) for t in encode_targets(model.tokenizer, sorted(train_labels))]
+    n_long = sum(n > tcfg["max_target_len"] for n in lengths)
     print(
         f"模型 d（{n_params:.2f} M 參數，{cfg['model']['pretrained']}，"
         f"image_mode={cfg['model']['image_mode']}）｜裝置 {dev}｜AMP {use_amp}｜"
-        f"train {len(train_ds)}、val {len(val_ds)}｜每個 epoch {len(train_loader)} 步",
+        f"train {len(train_ds)}、val {len(val_ds)}｜每個 epoch {len(train_loader)} 步｜"
+        f"train 標註最長 {max(lengths, default=0)} 個 TrOCR token，"
+        f"超過 {tcfg['max_target_len']} 會截斷的有 {n_long} 種式子",
         flush=True,
     )
 
